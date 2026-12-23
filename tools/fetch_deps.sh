@@ -25,6 +25,10 @@ if [ ! -d dxvk-gplall/.git ]; then
   git clone -q --depth 1 --branch GPLALL-master-2.6.9 https://github.com/Digger1955/dxvk-gplall.git dxvk-gplall
   echo "dxvk-gplall GPLALL-master-2.6.9"
 fi
+# DXVK 2.6 keeps its Direct3D, Vulkan and SPIR-V headers in submodules.
+if [ ! -f dxvk-gplall/include/native/directx/d3dcommon.h ] || [ ! -d dxvk-gplall/include/vulkan/include ] || [ ! -d dxvk-gplall/include/spirv/include ]; then
+  git -C dxvk-gplall submodule update -q --init --depth 1 include/native/directx include/vulkan include/spirv
+fi
 
 [ -d SDL3-3.2.12 ] || {
   get https://github.com/libsdl-org/SDL/releases/download/release-3.2.12/SDL3-3.2.12.tar.gz dl/SDL3-3.2.12.tar.gz
