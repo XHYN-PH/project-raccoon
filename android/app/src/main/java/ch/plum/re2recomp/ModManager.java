@@ -120,6 +120,21 @@ final class ModManager {
         apply();
     }
 
+    interface Task<T> { T run() throws IOException; }
+
+    /** Runs a change to the game's own files with all managed mods parked, then re-applies them. */
+    <T> T withModsParked(Task<T> task) throws IOException {
+        List<Mod> on = new ArrayList<>();
+        for (Mod m : mods) if (m.enabled) { on.add(m); m.enabled = false; }
+        apply();
+        try {
+            return task.run();
+        } finally {
+            for (Mod m : on) m.enabled = true;
+            apply();
+        }
+    }
+
     void remove(String id) throws IOException {
         setEnabled(id, false);
         for (Iterator<Mod> it = mods.iterator(); it.hasNext();) {

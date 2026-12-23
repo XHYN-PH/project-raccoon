@@ -15,17 +15,22 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
+import java.util.List;
+import java.util.ArrayList;
+import java.io.IOException;
+import android.provider.DocumentsContract;
 
 import java.io.InputStream;
 
 /** Add, enable, disable and delete .pak mods. */
 public class ModsActivity extends Activity {
-    private static final int PICK_MOD = 1;
+    private static final int PICK_MOD = 1, PICK_FLUFFY = 2;
     private ModManager mods;
     private LinearLayout list;
     private TextView status;
-    private Button add;
+    private Button add, fluffy, restore;
     private boolean busy;
+    private java.io.File gameDir;
 
     private int dp(int v) {
         return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics());
@@ -63,6 +68,26 @@ public class ModsActivity extends Activity {
         Ui.pill(add, Ui.ACCENT, Ui.BG);
         col.addView(add);
 
+        fluffy = new Button(this);
+        fluffy.setText(R.string.fluffy_import);
+        Ui.pill(fluffy, Ui.TILE, Ui.TEXT);
+        fluffy.setOnClickListener(v -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), PICK_FLUFFY));
+        col.addView(fluffy);
+
+        restore = new Button(this);
+        restore.setText(R.string.fluffy_restore);
+        Ui.pill(restore, Ui.CARD, Ui.TEXT);
+        restore.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setMessage(R.string.fluffy_restore_confirm)
+                .setNegativeButton(R.string.btn_cancel, null)
+                .setPositiveButton(R.string.fluffy_restore, (d, w) -> run(() -> {
+                    FluffyImport f = new FluffyImport(gameDir);
+                    mods.withModsParked(() -> { f.restore(); return 0; });
+                    return getString(R.string.fluffy_restored);
+                }))
+                .show());
+        col.addView(restore);
+
         status = label(14, Ui.TEXT);
         col.addView(status);
         list = new LinearLayout(this);
@@ -77,10 +102,12 @@ public class ModsActivity extends Activity {
         setContentView(sv);
 
         try {
-            mods = new ModManager(Launcher.gameDir(this));
+            gameDir = Launcher.gameDir(this);
+            mods = new ModManager(gameDir);
         } catch (Exception e) {
             fail(e);
             add.setEnabled(false);
+            fluffy.setEnabled(false);
         }
         refresh();
     }
@@ -92,6 +119,10 @@ public class ModsActivity extends Activity {
     private void refresh() {
         list.removeAllViews();
         if (mods == null) return;
+        int changed = 0;
+        try { changed = new FluffyImport(gameDir).installedCount(); } catch (Exception e) { fail(e); }
+        restore.setVisibility(changed > 0 ? View.VISIBLE : View.GONE);
+        restore.setEnabled(!busy);
         if (mods.list().isEmpty()) {
             TextView empty = label(14, Ui.MUTED);
             empty.setText(R.string.mods_empty);
@@ -143,21 +174,21 @@ public class ModsActivity extends Activity {
     private void setBusy(boolean b) {
         busy = b;
         add.setEnabled(!b);
+        fluffy.setEnabled(!b);
+        getWindow().getDecorView().setKeepScreenOn(b);
         refresh();
     }
 
-    @Override protected void onActivityResult(int req, int res, Intent data) {
-        super.onActivityResult(req, res, data);
-        if (req != PICK_MOD || res != RESULT_OK || data == null || data.getData() == null || mods == null) return;
-        Uri uri = data.getData();
+    private interface Job { String run() throws Exception; }
+
+    /** Runs a file operation off the UI thread and shows its result. */
+    private void run(Job job) {
         setBusy(true);
         status.setText(R.string.mods_adding);
         new Thread(() -> {
             String msg;
-            try (InputStream in = getContentResolver().openInputStream(uri)) {
-                if (in == null) throw new java.io.IOException("cannot open file");
-                int n = mods.add(in, displayName(uri));
-                msg = n > 0 ? getString(R.string.mods_added, n) : getString(R.string.mods_unsupported);
+            try {
+                msg = job.run();
             } catch (Exception e) {
                 msg = getString(R.string.mods_failed, String.valueOf(e.getMessage()));
             }
@@ -166,6 +197,59 @@ public class ModsActivity extends Activity {
                 setBusy(false);
                 status.setText(shown);
             });
-        }, "mod-add").start();
+        }, "mods").start();
+    }
+
+    /** Lists every file below the picked folder, with paths that include the folder's own name. */
+    private void walk(Uri tree, String docId, String path, List<FluffyImport.Source> out) throws IOException {
+        Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId);
+        try (Cursor c = getContentResolver().query(children, new String[] {
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE, DocumentsContract.Document.COLUMN_SIZE }, null, null, null)) {
+            if (c == null) throw new IOException("cannot read folder");
+            while (c.moveToNext()) {
+                String id = c.getString(0), name = path + c.getString(1);
+                if (DocumentsContract.Document.MIME_TYPE_DIR.equals(c.getString(2))) {
+                    walk(tree, id, name + "/", out);
+                    continue;
+                }
+                long size = c.getLong(3);
+                Uri uri = DocumentsContract.buildDocumentUriUsingTree(tree, id);
+                out.add(new FluffyImport.Source() {
+                    @Override public String path() { return name; }
+                    @Override public long size() { return size; }
+                    @Override public InputStream open() throws IOException {
+                        InputStream in = getContentResolver().openInputStream(uri);
+                        if (in == null) throw new IOException("cannot open: " + name);
+                        return in;
+                    }
+                });
+            }
+        }
+    }
+
+    @Override protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (res != RESULT_OK || data == null || data.getData() == null || mods == null) return;
+        Uri uri = data.getData();
+        if (req == PICK_MOD) {
+            run(() -> {
+                try (InputStream in = getContentResolver().openInputStream(uri)) {
+                    if (in == null) throw new IOException("cannot open file");
+                    int n = mods.add(in, displayName(uri));
+                    return n > 0 ? getString(R.string.mods_added, n) : getString(R.string.mods_unsupported);
+                }
+            });
+        } else if (req == PICK_FLUFFY) {
+            run(() -> {
+                String root = DocumentsContract.getTreeDocumentId(uri);
+                String folder = root.substring(Math.max(root.lastIndexOf('/'), root.lastIndexOf(':')) + 1);
+                List<FluffyImport.Source> files = new ArrayList<>();
+                walk(uri, root, folder + "/", files);
+                FluffyImport f = new FluffyImport(gameDir);
+                int n = mods.withModsParked(() -> f.install(files));
+                return n > 0 ? getString(R.string.fluffy_done, n) : getString(R.string.fluffy_none);
+            });
+        }
     }
 }

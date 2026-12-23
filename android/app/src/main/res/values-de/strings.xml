@@ -144,4 +144,10 @@
     <string name="cat_logs_sum">Protokolle exportieren, Cache leeren</string>
     <string name="cat_about">Über</string>
     <string name="cat_about_sum">Version und Mitwirkende</string>
+    <string name="fluffy_import">Fluffy-Ordner importieren</string>
+    <string name="fluffy_restore">Originaldateien wiederherstellen</string>
+    <string name="fluffy_restore_confirm">Alle importierten Fluffy-Dateien entfernen und Originale wiederherstellen?</string>
+    <string name="fluffy_restored">Originaldateien wiederhergestellt.</string>
+    <string name="fluffy_done">Importierte Dateien: %1$d</string>
+    <string name="fluffy_none">Kein natives-Ordner und keine re_chunk_000-PAK-Dateien gefunden.</string>
 </resources>

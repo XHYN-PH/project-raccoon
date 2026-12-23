@@ -144,4 +144,10 @@
     <string name="cat_logs_sum">Export logs, clear cache</string>
     <string name="cat_about">About</string>
     <string name="cat_about_sum">Version and credits</string>
+    <string name="fluffy_import">Import Fluffy folder</string>
+    <string name="fluffy_restore">Restore original files</string>
+    <string name="fluffy_restore_confirm">Remove all imported Fluffy files and restore the originals?</string>
+    <string name="fluffy_restored">Original files restored.</string>
+    <string name="fluffy_done">Files imported: %1$d</string>
+    <string name="fluffy_none">No natives folder or re_chunk_000 PAK files found.</string>
 </resources>

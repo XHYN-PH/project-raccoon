@@ -144,4 +144,10 @@
     <string name="cat_logs_sum">تصدير السجل ومسح الذاكرة المؤقتة</string>
     <string name="cat_about">حول التطبيق</string>
     <string name="cat_about_sum">الإصدار والمطورون</string>
+    <string name="fluffy_import">استيراد مجلد Fluffy</string>
+    <string name="fluffy_restore">استرجاع الملفات الأصلية</string>
+    <string name="fluffy_restore_confirm">إزالة كل ملفات Fluffy المستوردة واسترجاع الأصلية؟</string>
+    <string name="fluffy_restored">تم استرجاع الملفات الأصلية.</string>
+    <string name="fluffy_done">الملفات المستوردة: %1$d</string>
+    <string name="fluffy_none">لم يتم العثور على مجلد natives أو ملفات re_chunk_000.</string>
 </resources>
