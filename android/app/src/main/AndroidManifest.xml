@@ -8,6 +8,7 @@
     <!-- allowNativeHeapPointerTagging=false: guest x86-64 code treats pointers as plain 64-bit integers. -->
     <application
         android:label="@string/app_name"
+        android:supportsRtl="true"
         android:icon="@mipmap/ic_launcher"
         android:appCategory="game"
         android:extractNativeLibs="true"
@@ -19,12 +20,17 @@
         <activity
             android:name=".Launcher"
             android:exported="true"
-            android:screenOrientation="sensorLandscape">
+            android:screenOrientation="fullUser"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity
+            android:name=".ModsActivity"
+            android:exported="false"
+            android:screenOrientation="fullUser" />
         <activity
             android:name=".Re2Activity"
             android:process=":game"
