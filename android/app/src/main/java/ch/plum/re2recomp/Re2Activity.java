@@ -29,6 +29,10 @@ import java.io.InputStream;
  * Cranelift ARM64 JIT, WASAPI audio sink, libadrenotools Vulkan loader, and Direct3D 11 via DXVK Native.
  */
 public class Re2Activity extends SDLActivity {
+    @Override protected void attachBaseContext(android.content.Context base) {
+        super.attachBaseContext(Ui.localize(base));
+    }
+
     private PadView padView;
     private String touchMode = "auto";
     private static volatile Vibrator sVibrator;

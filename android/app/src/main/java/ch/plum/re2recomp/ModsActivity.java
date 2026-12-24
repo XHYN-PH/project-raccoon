@@ -51,15 +51,20 @@ public class ModsActivity extends Activity {
         return t;
     }
 
+    @Override protected void attachBaseContext(android.content.Context base) {
+        super.attachBaseContext(Ui.localize(base));
+    }
+
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        Ui.loadAccent(this);
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setPadding(dp(28), dp(22), dp(28), dp(22));
 
-        TextView title = label(24, Ui.ACCENT);
+        TextView title = new TextView(this);
         title.setText(R.string.mods_title);
-        col.addView(title);
+        col.addView(Ui.backHeader(this, title, v -> finish()), spaced());
         TextView hint = label(13, Ui.MUTED);
         hint.setText(R.string.mods_hint);
         col.addView(hint);

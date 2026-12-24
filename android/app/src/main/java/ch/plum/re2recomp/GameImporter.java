@@ -47,7 +47,7 @@ final class GameImporter {
     private final byte[] buf = new byte[2 << 20];
 
     GameImporter(Context ctx, File dest, Progress progress) {
-        this.ctx = ctx.getApplicationContext();
+        this.ctx = Ui.localize(ctx.getApplicationContext());
         this.cr = this.ctx.getContentResolver();
         this.dest = dest;
         this.progress = progress;

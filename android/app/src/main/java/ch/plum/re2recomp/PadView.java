@@ -32,8 +32,10 @@ public class PadView extends View {
     static final int A = 0x1000, B = 0x2000, X = 0x4000, Y = 0x8000;
     static final int LT = 1 << 16, RT = 1 << 17;
 
-    private static final String PREF_LAYOUT = "touch_layout_v2";
-    private static final String PREF_FPS_OVERLAY = "fps_overlay";
+    private static final String PREF_LAYOUT = Launcher.PREF_TOUCH_LAYOUT;
+    private boolean xbox, hudBackground = true;
+    private final boolean[] hudItems = new boolean[Launcher.HUD_ITEMS.length];
+    private float hudScale = 1f;
     private static final float[] OPACITIES = { 0.30f, 0.55f, 0.75f, 1.0f };
     private static final float[] SCALES = { 0.80f, 1.00f, 1.15f, 1.30f };
     private static final float[] SENS_STEPS = { 0.50f, 0.75f, 1.00f, 1.50f, 2.00f };
@@ -188,6 +190,18 @@ public class PadView extends View {
         float cx = r.centerX(), cy = r.centerY(), s = r.width() * 0.22f;
         symbol.setStrokeWidth(r.width() * 0.055f);
         int a = alpha(255);
+        if (xbox) {
+            /* Same order as the XInput buttons: A, B, X, Y. */
+            float size = text.getTextSize();
+            int color = text.getColor();
+            text.setTextSize(r.width() * 0.45f);
+            text.setColor(i == 0 ? Color.argb(a, 90, 200, 90) : i == 1 ? Color.argb(a, 240, 95, 95)
+                    : i == 2 ? Color.argb(a, 90, 160, 245) : Color.argb(a, 240, 200, 60));
+            cv.drawText(i == 0 ? "A" : i == 1 ? "B" : i == 2 ? "X" : "Y", cx, cy + text.getTextSize() / 3f, text);
+            text.setTextSize(size);
+            text.setColor(color);
+            return;
+        }
         symbol.setColor(i == 0 ? Color.argb(a, 130, 170, 240) : i == 1 ? Color.argb(a, 240, 95, 105)
                 : i == 2 ? Color.argb(a, 230, 145, 210) : Color.argb(a, 70, 205, 170));
         if (i == 0) {
@@ -202,6 +216,20 @@ public class PadView extends View {
             cv.drawLine(cx, cy - t, cx + t, cy + t * 0.7f, symbol);
             cv.drawLine(cx + t, cy + t * 0.7f, cx - t, cy + t * 0.7f, symbol);
             cv.drawLine(cx - t, cy + t * 0.7f, cx, cy - t, symbol);
+        }
+    }
+
+    private static String xboxLabel(String ps) {
+        switch (ps) {
+            case "L1": return "LB";
+            case "R1": return "RB";
+            case "L2": return "LT";
+            case "R2": return "RT";
+            case "SHARE": return "VIEW";
+            case "OPTIONS": return "MENU";
+            case "L3": return "LS";
+            case "R3": return "RS";
+            default: return ps;
         }
     }
 
@@ -244,15 +272,29 @@ public class PadView extends View {
     private void drawHud(Canvas cv) {
         int fps10 = 0;
         try { fps10 = Re2Activity.nativeGetFpsTenths(); } catch (Throwable ignored) { }
-        String label = String.format(Locale.US, "FPS %.0f  |  CPU %d%%  |  RAM %.1f GB  |  BATT %d%%  |  %.1f°C",
-                fps10 / 10.0f, cpuPercent, ramUsedGb, batteryPercent, batteryTemp);
+        String[] parts = {
+                String.format(Locale.US, "FPS %.0f", fps10 / 10.0f),
+                String.format(Locale.US, "CPU %d%%", cpuPercent),
+                String.format(Locale.US, "RAM %.1f GB", ramUsedGb),
+                String.format(Locale.US, "BATT %d%%", batteryPercent),
+                String.format(Locale.US, "%.1f\u00b0C", batteryTemp)};
+        StringBuilder shownParts = new StringBuilder();
+        for (int i = 0; i < parts.length; i++) {
+            if (!hudItems[i]) continue;
+            if (shownParts.length() > 0) shownParts.append("  |  ");
+            shownParts.append(parts[i]);
+        }
+        if (shownParts.length() == 0) return;
+        String label = shownParts.toString();
         float u = Math.min(viewW, viewH) / 12f;
-        smallText.setTextSize(u * 0.27f);
+        smallText.setTextSize(u * 0.27f * hudScale);
         float half = smallText.measureText(label) / 2f + u * 0.3f;
-        fill.setColor(Color.argb(150, 0, 0, 0));
-        cv.drawRect(viewW / 2f - half, 0, viewW / 2f + half, u * 0.4f, fill);
+        if (hudBackground) {
+            fill.setColor(Color.argb(150, 0, 0, 0));
+            cv.drawRect(viewW / 2f - half, 0, viewW / 2f + half, u * 0.4f * hudScale, fill);
+        }
         smallText.setColor(Color.argb(240, 245, 242, 238));
-        cv.drawText(label, viewW / 2f, u * 0.29f, smallText);
+        cv.drawText(label, viewW / 2f, u * 0.29f * hudScale, smallText);
         smallText.setTextSize(u * 0.35f);
     }
 
@@ -288,7 +330,12 @@ public class PadView extends View {
         touchScale = prefs.getFloat(Launcher.PREF_TOUCH_SCALE, 1.0f);
         mouseSens = prefs.getFloat(Launcher.PREF_MOUSE_SENS, 1.0f);
         rumbleMode = prefs.getInt(Launcher.PREF_RUMBLE, 3);
-        showFpsOverlay = prefs.getBoolean(PREF_FPS_OVERLAY, prefs.getBoolean(Launcher.PREF_FPS_HUD, false));
+        showFpsOverlay = prefs.getBoolean(Launcher.PREF_FPS_HUD, false);
+        xbox = "xbox".equals(prefs.getString(Launcher.PREF_PAD_STYLE, "ps"));
+        hudBackground = prefs.getBoolean(Launcher.PREF_HUD_BG, true);
+        for (int i = 0; i < hudItems.length; i++) hudItems[i] = prefs.getBoolean(Launcher.HUD_ITEMS[i], true);
+        String hudSize = prefs.getString(Launcher.PREF_HUD_SIZE, "m");
+        hudScale = "s".equals(hudSize) ? 0.8f : "l".equals(hudSize) ? 1.35f : 1f;
         loadLayout();
 
         symbol.setStyle(Paint.Style.STROKE);
@@ -495,7 +542,7 @@ public class PadView extends View {
                     /* SHARE and OPTIONS are long words on small pills. */
                     float size = text.getTextSize();
                     if (i == 8 || i == 9) text.setTextSize(size * 0.75f);
-                    cv.drawText(b.label, b.r.centerX(), b.r.centerY() + text.getTextSize() / 3f, text);
+                    cv.drawText(xbox ? xboxLabel(b.label) : b.label, b.r.centerX(), b.r.centerY() + text.getTextSize() / 3f, text);
                     text.setTextSize(size);
                 }
             }
@@ -614,7 +661,7 @@ public class PadView extends View {
                 break;
             case 6: /* FPS Overlay */
                 showFpsOverlay = !showFpsOverlay;
-                prefs.edit().putBoolean(PREF_FPS_OVERLAY, showFpsOverlay).apply();
+                prefs.edit().putBoolean(Launcher.PREF_FPS_HUD, showFpsOverlay).apply();
                 restartTicker();
                 break;
             case 7: /* Mods */
