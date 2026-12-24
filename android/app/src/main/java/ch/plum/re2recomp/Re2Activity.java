@@ -148,7 +148,17 @@ public class Re2Activity extends SDLActivity {
     static native String nativeGetDxvkName();
 
     @Override protected void onCreate(Bundle b) {
-        FrameGen.export(this, getWindowManager().getDefaultDisplay().getRefreshRate());
+        // With frame generation on, the screen has to be faster than the output rate, or one late game frame
+        // shows as a visible hitch.
+        android.view.Display display = getWindowManager().getDefaultDisplay();
+        android.view.Display.Mode fgMode = null;
+        int fgMult = FrameGen.activeMult(this);
+        if (fgMult > 1) {
+            int cap = getIntent() != null && getIntent().hasExtra("fps_cap") ? getIntent().getIntExtra("fps_cap", 60)
+                    : getSharedPreferences(Launcher.PREFS, MODE_PRIVATE).getInt(Launcher.PREF_FPS, 60);
+            fgMode = FrameGen.fastMode(display, Math.max(1, cap) * fgMult);
+        }
+        FrameGen.export(this, fgMode != null ? fgMode.getRefreshRate() : display.getRefreshRate());
         super.onCreate(b);
         if (mSurface == null) return;
         initVibrator();
@@ -236,8 +246,15 @@ public class Re2Activity extends SDLActivity {
                 }
             } catch (Throwable ignored) {}
         }
+        if (fgMode != null) {
+            prefHz = fgMode.getRefreshRate();
+            lp.preferredDisplayModeId = fgMode.getModeId();
+        }
         lp.preferredRefreshRate = prefHz;
         getWindow().setAttributes(lp);
+        if (fgMult > 1 && mLayout != null) {
+            mLayout.postDelayed(() -> FrameGen.noteScreen(this, display.getRefreshRate()), 10_000);
+        }
 
         /* Vulkan driver selection (Auto / Bundled Turnip / System / Custom .zip/.so) */
         File vkTmp = new File(getCacheDir(), "adrenotools");

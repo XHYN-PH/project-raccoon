@@ -535,7 +535,7 @@ VkSemaphore generate(const Device& d, Chain& c, VkQueue queue, VkSwapchainKHR sw
     if (++g_statFrames == 150) {
         const double seconds = double(nowNs() - g_statStartNs) / 1e9;
         char line[160];
-        std::snprintf(line, sizeof line, "%s x%u at %ux%u | game %.0f fps | +%.0f generated per second | screen %.0f Hz",
+        std::snprintf(line, sizeof line, "%s x%u at %ux%u | game %.0f fps | +%.0f generated per second | asked for %.0f Hz",
                       g_statShown ? "running" : "waiting for steady frames", g_cfg.mult, c.size.width, c.size.height,
                       150.0 / seconds, g_statShown / seconds, double(g_cfg.hz));
         report(line);

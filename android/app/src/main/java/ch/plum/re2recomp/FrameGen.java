@@ -3,6 +3,7 @@ package ch.plum.re2recomp;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.system.Os;
+import android.view.Display;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -21,10 +22,46 @@ final class FrameGen {
     static File dll(Context c) { return new File(dir(c), "Lossless.dll"); }
     private static File statusFile(Context c) { return new File(dir(c), "status.txt"); }
 
+    private static File screenFile(Context c) { return new File(dir(c), "screen.txt"); }
+
+    /** The multiplier the next game run uses; 0 when frame generation is off. */
+    static int activeMult(Context c) {
+        return dll(c).isFile() ? Ui.prefs(c).getInt(PREF_MULT, 0) : 0;
+    }
+
+    /**
+     * A display mode with room for the generated frames: the lowest refresh of 90 Hz or more that is a multiple
+     * of the output rate, else the one nearest 120 Hz. Null when the screen has nothing faster than 60 Hz.
+     */
+    static Display.Mode fastMode(Display d, int outputFps) {
+        Display.Mode now = d.getMode(), even = null, near = null;
+        for (Display.Mode m : d.getSupportedModes()) {
+            float hz = m.getRefreshRate();
+            if (m.getPhysicalWidth() != now.getPhysicalWidth() || m.getPhysicalHeight() != now.getPhysicalHeight()
+                    || hz < 89f) continue;
+            if (Math.round(hz) % outputFps == 0 && (even == null || hz < even.getRefreshRate())) even = m;
+            if (near == null || Math.abs(hz - 120f) < Math.abs(near.getRefreshRate() - 120f)) near = m;
+        }
+        return even != null ? even : near;
+    }
+
+    /** Records the refresh the screen really ran at during the game, which can differ from the one asked for. */
+    static void noteScreen(Context c, float hz) {
+        try (FileOutputStream out = new FileOutputStream(screenFile(c))) {
+            out.write(("screen: " + Math.round(hz) + " Hz").getBytes(StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            android.util.Log.w("re2recomp", "screen rate not recorded", e);
+        }
+    }
+
     /** What the engine said in the last game run, or "" when it has not run. */
     static String lastStatus(Context c) {
         try {
-            return new String(Files.readAllBytes(statusFile(c).toPath()), StandardCharsets.UTF_8).trim();
+            String status = new String(Files.readAllBytes(statusFile(c).toPath()), StandardCharsets.UTF_8).trim();
+            if (screenFile(c).isFile()) {
+                status += "\n" + new String(Files.readAllBytes(screenFile(c).toPath()), StandardCharsets.UTF_8);
+            }
+            return status;
         } catch (IOException e) {
             return "";
         }
@@ -59,8 +96,9 @@ final class FrameGen {
     /** Must run before the game starts rendering; the graphics backend reads these once. */
     static void export(Context c, float displayHz) {
         SharedPreferences p = Ui.prefs(c);
-        int mult = dll(c).isFile() ? p.getInt(PREF_MULT, 0) : 0;
+        int mult = activeMult(c);
         statusFile(c).delete();
+        screenFile(c).delete();
         try {
             Os.setenv("HP_FG_MULT", Integer.toString(mult), true);
             Os.setenv("HP_FG_DLL", dll(c).getAbsolutePath(), true);
