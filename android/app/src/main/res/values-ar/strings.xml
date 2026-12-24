@@ -116,11 +116,11 @@
     <string name="imp_write_failed">تعذرت الكتابة: %1$s</string>
     <string name="btn_mods">المودات</string>
     <string name="mods_title">المودات</string>
-    <string name="mods_hint">مودات PAK المخصصة لنسخة DirectX 11 non-RT، بصيغة ‎.pak أو ‎.zip. إذا عدّل مودان نفس الملف، يفوز الأسفل في القائمة. أغلق اللعبة قبل تغيير المودات.</string>
+    <string name="mods_hint">مودات لنسخة DirectX 11 non-RT بصيغة pak أو zip (ملف zip الذي فيه مجلد natives يتم تحويله). إذا عدّل مودان نفس الملف، يفوز الأسفل في القائمة. أغلق اللعبة قبل تغيير المودات.</string>
     <string name="mods_add">إضافة مود</string>
     <string name="mods_adding">جارٍ إضافة المود…</string>
     <string name="mods_added">المودات المضافة: %1$d</string>
-    <string name="mods_unsupported">لم يتم العثور على ملف ‎.pak. صيغ RAR و7z ومودات الملفات المفكوكة غير مدعومة.</string>
+    <string name="mods_unsupported">لم يتم العثور على شيء مناسب: يجب أن يحتوي ملف zip على ملف pak أو مجلد natives. صيغ RAR و7z ومودات السكربتات غير مدعومة.</string>
     <string name="mods_empty">لا توجد مودات مضافة.</string>
     <string name="mods_delete">حذف</string>
     <string name="mods_delete_confirm">حذف %1$s؟</string>
@@ -150,4 +150,16 @@
     <string name="fluffy_restored">تم استرجاع الملفات الأصلية.</string>
     <string name="fluffy_done">الملفات المستوردة: %1$d</string>
     <string name="fluffy_none">لم يتم العثور على مجلد natives أو ملفات re_chunk_000.</string>
+    <string name="pad_edit_layout">تعديل أماكن الأزرار</string>
+    <string name="pad_editing">جارٍ التعديل… اسحب لتحريك</string>
+    <string name="pad_reset_layout">إعادة أماكن الأزرار</string>
+    <string name="pad_opacity">الشفافية: %1$d%%</string>
+    <string name="pad_scale">الحجم: %1$s</string>
+    <string name="pad_sens">حساسية النظر / الماوس: %1$s</string>
+    <string name="pad_rumble">الاهتزاز: %1$s</string>
+    <string name="pad_monitor_on">مؤشر الأداء: يعمل</string>
+    <string name="pad_monitor_off">مؤشر الأداء: متوقف</string>
+    <string name="pad_mods">المودات</string>
+    <string name="pad_exit">الرجوع للانشر</string>
+    <string name="pad_exit_confirm">ستغلق اللعبة، وسيضيع التقدم منذ آخر حفظ.</string>
 </resources>

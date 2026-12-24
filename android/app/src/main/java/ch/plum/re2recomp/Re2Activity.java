@@ -366,10 +366,23 @@ public class Re2Activity extends SDLActivity {
         super.onPause();
     }
 
+    private boolean leaving;
+
+    /** Closes the game and brings the launcher (optionally its mod manager) back to the front. */
+    void exitToLauncher(boolean openMods) {
+        leaving = true;
+        startActivity(new android.content.Intent(this, Launcher.class)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra(Launcher.EXTRA_OPEN_MODS, openMods));
+    }
+
     @Override protected void onDestroy() {
         Vibrator v = sVibrator;
         if (v != null) { try { v.cancel(); } catch (Throwable ignored) { } }
         sVibrator = null;
+        /* SDL's teardown waits for the game thread, which never returns mid-game: end the process. */
+        if (leaving) Process.killProcess(Process.myPid());
         super.onDestroy();
         /* Clean native process teardown so relaunch never hits SDL single-window state */
         Process.killProcess(Process.myPid());

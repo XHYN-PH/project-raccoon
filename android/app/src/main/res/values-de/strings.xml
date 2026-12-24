@@ -116,11 +116,11 @@
     <string name="imp_write_failed">kann nicht schreiben: %1$s</string>
     <string name="btn_mods">Mods</string>
     <string name="mods_title">Mods</string>
-    <string name="mods_hint">PAK-Mods für die DirectX-11-Version ohne RT, als .pak oder .zip. Ändern zwei Mods dieselbe Datei, gewinnt der untere in der Liste. Schließe das Spiel, bevor du Mods änderst.</string>
+    <string name="mods_hint">PAK-Mods für die DirectX-11-Version ohne RT, als .pak oder .zip (ein ZIP mit natives-Ordner wird umgewandelt). Ändern zwei Mods dieselbe Datei, gewinnt der untere in der Liste. Schließe das Spiel, bevor du Mods änderst.</string>
     <string name="mods_add">Mod hinzufügen</string>
     <string name="mods_adding">Mod wird hinzugefügt…</string>
     <string name="mods_added">Hinzugefügte Mods: %1$d</string>
-    <string name="mods_unsupported">Keine .pak-Datei gefunden. RAR, 7z und Mods aus losen Dateien werden nicht unterstützt.</string>
+    <string name="mods_unsupported">Nichts Verwendbares gefunden: Das ZIP braucht eine .pak-Datei oder einen natives-Ordner. RAR, 7z und Skript-Mods werden nicht unterstützt.</string>
     <string name="mods_empty">Noch keine Mods hinzugefügt.</string>
     <string name="mods_delete">Löschen</string>
     <string name="mods_delete_confirm">%1$s löschen?</string>
@@ -150,4 +150,16 @@
     <string name="fluffy_restored">Originaldateien wiederhergestellt.</string>
     <string name="fluffy_done">Importierte Dateien: %1$d</string>
     <string name="fluffy_none">Kein natives-Ordner und keine re_chunk_000-PAK-Dateien gefunden.</string>
+    <string name="pad_edit_layout">Touch-Layout bearbeiten</string>
+    <string name="pad_editing">Bearbeiten… zum Verschieben ziehen</string>
+    <string name="pad_reset_layout">Touch-Layout zurücksetzen</string>
+    <string name="pad_opacity">Deckkraft: %1$d%%</string>
+    <string name="pad_scale">Größe: %1$s</string>
+    <string name="pad_sens">Maus-/Blickempfindlichkeit: %1$s</string>
+    <string name="pad_rumble">Vibration: %1$s</string>
+    <string name="pad_monitor_on">Leistungsanzeige: an</string>
+    <string name="pad_monitor_off">Leistungsanzeige: aus</string>
+    <string name="pad_mods">Mods</string>
+    <string name="pad_exit">Zurück zum Launcher</string>
+    <string name="pad_exit_confirm">Das Spiel wird beendet. Fortschritt seit dem letzten Speichern geht verloren.</string>
 </resources>

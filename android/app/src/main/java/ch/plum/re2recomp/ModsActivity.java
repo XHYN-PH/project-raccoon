@@ -36,6 +36,13 @@ public class ModsActivity extends Activity {
         return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics());
     }
 
+    private LinearLayout.LayoutParams spaced() {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        p.bottomMargin = dp(10);
+        return p;
+    }
+
     private TextView label(int sp, int color) {
         TextView t = new TextView(this);
         t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
@@ -66,13 +73,13 @@ public class ModsActivity extends Activity {
             startActivityForResult(i, PICK_MOD);
         });
         Ui.pill(add, Ui.ACCENT, Ui.BG);
-        col.addView(add);
+        col.addView(add, spaced());
 
         fluffy = new Button(this);
         fluffy.setText(R.string.fluffy_import);
         Ui.pill(fluffy, Ui.TILE, Ui.TEXT);
         fluffy.setOnClickListener(v -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), PICK_FLUFFY));
-        col.addView(fluffy);
+        col.addView(fluffy, spaced());
 
         restore = new Button(this);
         restore.setText(R.string.fluffy_restore);
@@ -86,7 +93,7 @@ public class ModsActivity extends Activity {
                     return getString(R.string.fluffy_restored);
                 }))
                 .show());
-        col.addView(restore);
+        col.addView(restore, spaced());
 
         status = label(14, Ui.TEXT);
         col.addView(status);

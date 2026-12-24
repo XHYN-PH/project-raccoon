@@ -116,11 +116,11 @@
     <string name="imp_write_failed">cannot write: %1$s</string>
     <string name="btn_mods">Mods</string>
     <string name="mods_title">Mods</string>
-    <string name="mods_hint">PAK mods made for the DirectX 11 non-RT version, as .pak or .zip. If two mods change the same file, the lower one in the list wins. Close the game before changing mods.</string>
+    <string name="mods_hint">PAK mods made for the DirectX 11 non-RT version, as .pak or .zip (a zip with a natives folder is converted). If two mods change the same file, the lower one in the list wins. Close the game before changing mods.</string>
     <string name="mods_add">Add Mod</string>
     <string name="mods_adding">Adding mod…</string>
     <string name="mods_added">Mods added: %1$d</string>
-    <string name="mods_unsupported">No .pak file found. RAR, 7z and loose-file mods are not supported.</string>
+    <string name="mods_unsupported">Nothing usable found: the zip needs a .pak file or a natives folder. RAR, 7z and script mods are not supported.</string>
     <string name="mods_empty">No mods added yet.</string>
     <string name="mods_delete">Delete</string>
     <string name="mods_delete_confirm">Delete %1$s?</string>
@@ -150,4 +150,16 @@
     <string name="fluffy_restored">Original files restored.</string>
     <string name="fluffy_done">Files imported: %1$d</string>
     <string name="fluffy_none">No natives folder or re_chunk_000 PAK files found.</string>
+    <string name="pad_edit_layout">Edit touch layout</string>
+    <string name="pad_editing">Editing… drag to move</string>
+    <string name="pad_reset_layout">Reset touch layout</string>
+    <string name="pad_opacity">Opacity: %1$d%%</string>
+    <string name="pad_scale">Size: %1$s</string>
+    <string name="pad_sens">Mouse / look sensitivity: %1$s</string>
+    <string name="pad_rumble">Rumble: %1$s</string>
+    <string name="pad_monitor_on">Performance monitor: on</string>
+    <string name="pad_monitor_off">Performance monitor: off</string>
+    <string name="pad_mods">Mods</string>
+    <string name="pad_exit">Back to launcher</string>
+    <string name="pad_exit_confirm">The game will close. Progress since your last save is lost.</string>
 </resources>

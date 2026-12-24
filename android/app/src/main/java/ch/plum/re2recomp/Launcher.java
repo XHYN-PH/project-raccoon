@@ -629,6 +629,8 @@ public class Launcher extends Activity {
         name.setText(R.string.app_name);
         name.setTypeface(Typeface.DEFAULT_BOLD);
         hero.addView(heroState);
+        name.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
+        heroState.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
         hero.addView(name);
         Ui.pill(play, Ui.ACCENT, Ui.BG);
         play.setText("\u25B6  " + getString(R.string.btn_play));
@@ -810,6 +812,14 @@ public class Launcher extends Activity {
         super.onBackPressed();
     }
 
+    static final String EXTRA_OPEN_MODS = "open_mods";
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (intent.getBooleanExtra(EXTRA_OPEN_MODS, false))
+            startActivity(new Intent(this, ModsActivity.class));
+    }
+
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         if (!isTaskRoot() && Intent.ACTION_MAIN.equals(getIntent().getAction())
@@ -817,6 +827,9 @@ public class Launcher extends Activity {
             finish();
             return;
         }
+        /* The game asked for the mod manager but this launcher had been destroyed meanwhile. */
+        if (b == null && getIntent().getBooleanExtra(EXTRA_OPEN_MODS, false))
+            startActivity(new Intent(this, ModsActivity.class));
         for (File d : allImportDirs(this)) d.mkdirs();
         userDir(this).mkdirs();
         saveDir(this);
@@ -1072,7 +1085,8 @@ public class Launcher extends Activity {
             if (isSdCard(this, found)) src = getString(R.string.status_source_sdcard);
             else if (obb != null && found.getAbsolutePath().startsWith(obb.getAbsolutePath())) src = getString(R.string.status_source_hub);
             else src = getString(R.string.status_source_internal);
-            status.setText(getString(R.string.status_data_found, src, found.getAbsolutePath()));
+            /* Isolate the Latin path so it does not scramble right-to-left sentences. */
+            status.setText(getString(R.string.status_data_found, src, "\u2066" + found.getAbsolutePath() + "\u2069"));
         } else {
             status.setText(R.string.status_no_data);
         }

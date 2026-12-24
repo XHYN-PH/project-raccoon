@@ -146,23 +146,86 @@ final class ModManager {
         save();
     }
 
-    /** Adds a .pak, or every .pak inside a .zip. Returns how many mods were added. */
+    /**
+     * Adds a .pak, or a .zip holding .pak files and/or loose {@code natives/...} folders (the Fluffy
+     * layout). Each folder that contains {@code natives} becomes one mod. Returns how many were added.
+     */
     int add(InputStream in, String fileName) throws IOException {
         String lower = fileName.toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".pak")) {
+            addPak(in, fileName);
+            return 1;
+        }
+        if (!lower.endsWith(".zip")) return 0;
+        Map<String, PakBuilder> loose = new LinkedHashMap<>();
+        Map<String, String> names = new HashMap<>();
         int added = 0;
-        if (lower.endsWith(".zip")) {
+        try {
             ZipInputStream zip = new ZipInputStream(in);
             for (ZipEntry e; (e = zip.getNextEntry()) != null;) {
-                String n = e.getName().substring(e.getName().lastIndexOf('/') + 1);
-                if (e.isDirectory() || !n.toLowerCase(Locale.ROOT).endsWith(".pak")) continue;
-                addPak(zip, n);
+                if (e.isDirectory()) continue;
+                String path = e.getName().replace('\\', '/');
+                String n = path.substring(path.lastIndexOf('/') + 1);
+                String key = "/" + path.toLowerCase(Locale.ROOT);
+                int at = key.indexOf("/natives/"); /* also the index of "natives" within path */
+                if (at >= 0) {
+                    String root = path.substring(0, at);
+                    PakBuilder pb = loose.get(root);
+                    if (pb == null) {
+                        pb = new PakBuilder(new File(store, UUID.randomUUID() + ".data"));
+                        loose.put(root, pb);
+                    }
+                    pb.add(path.substring(at), zip);
+                } else if (n.equalsIgnoreCase("modinfo.ini")) {
+                    String name = modName(zip);
+                    if (name != null) names.put(path.substring(0, path.length() - n.length()), name);
+                } else if (n.toLowerCase(Locale.ROOT).endsWith(".pak")) {
+                    addPak(zip, n);
+                    added++;
+                }
+            }
+            /* Several folders are usually alternatives of one mod: add them off and let the user pick. */
+            boolean on = loose.size() == 1;
+            String zipName = fileName.substring(0, fileName.length() - 4);
+            for (Map.Entry<String, PakBuilder> r : loose.entrySet()) {
+                String root = r.getKey(), name = names.get(root);
+                if (name == null) {
+                    String dir = root.isEmpty() ? "" : root.substring(root.lastIndexOf('/', root.length() - 2) + 1,
+                            root.length() - 1);
+                    name = dir.isEmpty() ? zipName : dir;
+                }
+                String id = UUID.randomUUID().toString();
+                File part = new File(store, id + ".part"), pak = new File(store, id + ".pak");
+                long size;
+                try {
+                    size = r.getValue().write(part);
+                    move(part, pak);
+                } finally {
+                    part.delete();
+                }
+                mods.add(new Mod(id, clean(name), size, on, 0));
                 added++;
             }
-        } else if (lower.endsWith(".pak")) {
-            addPak(in, fileName);
-            added = 1;
+            if (!loose.isEmpty()) apply();
+        } finally {
+            for (PakBuilder pb : loose.values()) pb.close();
         }
         return added;
+    }
+
+    private static String clean(String name) { return name.replaceAll("[\\t\\r\\n]", " ").trim(); }
+
+    /** The name= line of a Fluffy modinfo.ini, or null. */
+    private static String modName(InputStream in) throws IOException {
+        /* Not closed: that would close the surrounding zip stream. */
+        BufferedReader r = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
+        String found = null;
+        for (String line; (line = r.readLine()) != null;) {
+            line = line.replace("\uFEFF", "").trim();
+            if (found == null && line.regionMatches(true, 0, "name=", 0, 5) && line.length() > 5)
+                found = line.substring(5).trim();
+        }
+        return found;
     }
 
     private void addPak(InputStream in, String name) throws IOException {
@@ -183,7 +246,7 @@ final class ModManager {
             if (size < 4 || !"KPKA".equals(new String(head, StandardCharsets.US_ASCII)))
                 throw new IOException("not a RE Engine PAK: " + name);
             move(part, pak);
-            Mod m = new Mod(id, name.replaceAll("[\\t\\r\\n]", " "), size, true, 0);
+            Mod m = new Mod(id, clean(name), size, true, 0);
             mods.add(m);
             ok = true;
             apply();
