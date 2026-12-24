@@ -20,6 +20,9 @@
 #include <mutex>
 #include <unordered_map>
 #include <vector>
+#ifdef HP_DXVK_PLUGIN
+#include "framegen/hp_fg.h"
+#endif
 #include "hp_dxvk_api.h"
 
 #ifdef HP_DXVK_PLUGIN
@@ -835,8 +838,9 @@ static void hp_plugin_bind_host(const hp_host_api_t* host) {
     if (host->userdir) {
         std::snprintf(w64_userdir, sizeof w64_userdir, "%s", host->userdir);
     }
-    if (host->vk_gipa) {
-        dxvkAndroidSetInstanceProcAddr(host->vk_gipa);
+    /* Frame generation, when switched on, sits between DXVK and the driver. */
+    if (void* gipa = hp_fg_wrap_gipa(host->vk_gipa)) {
+        dxvkAndroidSetInstanceProcAddr(gipa);
     }
 }
 static void hp_plugin_save_pipeline_cache(void) {

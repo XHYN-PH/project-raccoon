@@ -41,3 +41,13 @@ Building the Android APK fetches and links the following open-source third-party
 
 ## Game Trademarks & Copyright
 All third-party engine and title trademarks belong to their respective owners. This is an independent, unofficial open-source compatibility project and is not affiliated with or endorsed by the original rights holders You must own a legal PC copy of the game (Steam DX11 non-RT branch) to supply the game files.
+
+## LSFG frame-generation engine (GPL-3.0)
+- **Where**: `gfx/framegen/lsfg/`, built into the separate library `libhp_lsfg.so` and opened with `dlopen` only when frame generation is switched on.
+- **Origin**: copied from Machlator (<https://github.com/K1rAQu/Machlator>, `runtime/third_party/lsfg`), which took it from Bannerlator (<https://github.com/The412Banner/bannerlator>), ported from WinNative; the port is credited to Camille LaVey / the Eden Emulator Project and follows lsfg-vk.
+- **License**: GNU General Public License, version 3 (`gfx/framegen/lsfg/LICENSE`). An APK that contains this library is distributed under the GPL-3.0 as a whole.
+- The Lossless Scaling shaders are **not** included; they are read from the user's own `Lossless.dll`.
+
+## DXVK DXBC to SPIR-V translator
+- **Where**: `gfx/framegen/dxbc/` (part of `libhp_lsfg.so`), from DXVK, via Machlator.
+- **License**: zlib License (`gfx/framegen/dxbc/LICENSE.md`).

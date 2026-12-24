@@ -148,6 +148,7 @@ public class Re2Activity extends SDLActivity {
     static native String nativeGetDxvkName();
 
     @Override protected void onCreate(Bundle b) {
+        FrameGen.export(this, getWindowManager().getDefaultDisplay().getRefreshRate());
         super.onCreate(b);
         if (mSurface == null) return;
         initVibrator();

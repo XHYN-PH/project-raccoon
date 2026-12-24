@@ -44,7 +44,7 @@ import java.util.Locale;
  * (Auto / Bundled Turnip / System / Custom .zip/.so), saves, presets, and launches the game.
  */
 public class Launcher extends Activity {
-    private static final int PICK_FOLDER = 1, PICK_PACK = 2, PICK_DRIVER = 3, EXPORT_LOG = 4;
+    private static final int PICK_FOLDER = 1, PICK_PACK = 2, PICK_DRIVER = 3, EXPORT_LOG = 4, PICK_LOSSLESS = 5;
     static final String PREFS = "re2recomp";
     static final String PREF_RES = "res_mode";     // 540 | 720 | 900 | 1080 | native
     static final String PREF_PRESET = "gfx_preset"; // low | balanced | high
@@ -82,6 +82,7 @@ public class Launcher extends Activity {
     private Button padStyleBtn, padOpacityBtn, padScaleBtn, padResetBtn, hudSizeBtn, hudBgBtn, langBtn, gfxRow;
     private final Button[] hudItemBtns = new Button[HUD_ITEMS.length];
     private final Button[] accentBtns = new Button[5];
+    private Button fgDllBtn, fgModeBtn, fgPerfBtn, fgFlowBtn, fgStatusBtn, fgRow;
     private TextView pageTitle, subTitle;
     private LinearLayout subHeader;
 
@@ -377,7 +378,22 @@ public class Launcher extends Activity {
             Ui.twoLines(gfxRow);
         }
 
-        for (Button b : new Button[] { padStyleBtn, padOpacityBtn, padScaleBtn, hudSizeBtn, hudBgBtn, langBtn,
+        boolean haveDll = FrameGen.dll(this).isFile();
+        int mult = haveDll ? p.getInt(FrameGen.PREF_MULT, 0) : 0;
+        String multName = mult == 0 ? getString(R.string.opt_off) : "\u00d7" + mult;
+        fgDllBtn.setText("Lossless.dll\n" + getString(haveDll ? R.string.fg_dll_ready : R.string.fg_dll_pick));
+        fgModeBtn.setText(getString(R.string.setting_fg_mode, multName));
+        fgPerfBtn.setText(getString(R.string.setting_fg_perf,
+                getString(p.getBoolean(FrameGen.PREF_PERF, true) ? R.string.opt_on : R.string.opt_off)));
+        fgFlowBtn.setText(getString(R.string.setting_fg_flow, p.getInt(FrameGen.PREF_FLOW, 50)));
+        String last = FrameGen.lastStatus(this);
+        fgStatusBtn.setText(getString(R.string.fg_status) + "\n" + (last.isEmpty() ? getString(R.string.fg_status_none) : last));
+        if (fgRow != null) {
+            fgRow.setText(getString(R.string.cat_fg) + "\n" + multName);
+            Ui.twoLines(fgRow);
+        }
+
+        for (Button b : new Button[] { fgDllBtn, fgModeBtn, fgPerfBtn, fgFlowBtn, fgStatusBtn, padStyleBtn, padOpacityBtn, padScaleBtn, hudSizeBtn, hudBgBtn, langBtn,
                 hudItemBtns[0], hudItemBtns[1], hudItemBtns[2], hudItemBtns[3], hudItemBtns[4],
                 presetBtn, resBtn, fpsBtn, touchBtn, drvBtn, hudBtn, turboBtn, perfLogBtn,
                 cpuBtn, shaderBtn, aspectBtn, interlacedBtn, gpuProfBtn, frameQueueBtn, tbdrSafeBtn,
@@ -717,6 +733,9 @@ public class Launcher extends Activity {
         gfxRow = new Button(this);
         gfxRow.setOnClickListener(v -> openCategory(R.string.cat_display));
         quick.addView(Ui.row(gfxRow, R.drawable.ic_display), full(0));
+        fgRow = new Button(this);
+        fgRow.setOnClickListener(v -> openCategory(R.string.cat_fg));
+        quick.addView(Ui.row(fgRow, R.drawable.ic_frames), full(0));
         Button mods = new Button(this);
         mods.setText(getString(R.string.btn_mods) + "\n" + getString(R.string.games_mods_sum));
         mods.setOnClickListener(v -> startActivity(new Intent(this, ModsActivity.class)));
@@ -774,6 +793,8 @@ public class Launcher extends Activity {
                 hudSizeBtn, hudBgBtn);
         section(R.string.cat_controls, R.string.cat_controls_sum, R.drawable.ic_gamepad,
                 touchBtn, padStyleBtn, padOpacityBtn, padScaleBtn, rumbleBtn, padResetBtn);
+        section(R.string.cat_fg, R.string.cat_fg_sum, R.drawable.ic_frames,
+                fgDllBtn, fgModeBtn, fgPerfBtn, fgFlowBtn, fgStatusBtn);
         section(R.string.cat_drivers, R.string.cat_drivers_sum, R.drawable.ic_chip,
                 drvBtn, importDrvBtn, removeDrvBtn, dxvkBtn, asyncBtn);
         section(R.string.cat_perf, R.string.cat_perf_sum, R.drawable.ic_speed,
@@ -1179,6 +1200,36 @@ public class Launcher extends Activity {
                     restyle(Ui.prefs(this).edit().putInt(Ui.PREF_ACCENT, color));
             });
         }
+        fgDllBtn = new Button(this);
+        fgDllBtn.setOnClickListener(v -> {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            startActivityForResult(i, PICK_LOSSLESS);
+        });
+        fgModeBtn = new Button(this);
+        fgModeBtn.setOnClickListener(v -> {
+            if (!FrameGen.dll(this).isFile()) { status.setText(R.string.fg_need_dll); return; }
+            SharedPreferences p = Ui.prefs(this);
+            int cur = p.getInt(FrameGen.PREF_MULT, 0);
+            p.edit().putInt(FrameGen.PREF_MULT, cur == 0 ? 2 : cur == 2 ? 3 : 0).apply();
+            updateSettingButtons();
+        });
+        fgPerfBtn = new Button(this);
+        fgPerfBtn.setOnClickListener(v -> {
+            SharedPreferences p = Ui.prefs(this);
+            p.edit().putBoolean(FrameGen.PREF_PERF, !p.getBoolean(FrameGen.PREF_PERF, true)).apply();
+            updateSettingButtons();
+        });
+        fgFlowBtn = new Button(this);
+        fgFlowBtn.setOnClickListener(v -> {
+            SharedPreferences p = Ui.prefs(this);
+            int cur = p.getInt(FrameGen.PREF_FLOW, 50);
+            p.edit().putInt(FrameGen.PREF_FLOW, cur >= 100 ? 25 : cur + 25).apply();
+            updateSettingButtons();
+        });
+        fgStatusBtn = new Button(this);
+        fgStatusBtn.setOnClickListener(v -> updateSettingButtons());
         if (BuildConfig.LAZY_JIT) {
             clearJitBtn = new Button(this);
             clearJitBtn.setOnClickListener(v -> {
@@ -1381,6 +1432,19 @@ public class Launcher extends Activity {
                 }
             }, "log-export").start();
             return;
+        }
+        if (req == PICK_LOSSLESS && res == RESULT_OK && data != null && data.getData() != null) {
+            Uri uri = data.getData();
+            new Thread(() -> {
+                String msg;
+                try (java.io.InputStream in = getContentResolver().openInputStream(uri)) {
+                    msg = getString(FrameGen.importDll(this, in) ? R.string.fg_dll_ready : R.string.fg_dll_bad);
+                } catch (Exception e) {
+                    msg = getString(R.string.mods_failed, String.valueOf(e.getMessage()));
+                }
+                final String shown = msg;
+                ui.post(() -> { status.setText(shown); updateSettingButtons(); });
+            }).start();
         }
         if (req == PICK_DRIVER && res == RESULT_OK && data != null && data.getData() != null) {
             Uri uri = data.getData();

@@ -190,4 +190,15 @@
     <string name="color_red">Rot</string>
     <string name="color_orange">Orange</string>
     <string name="status_wait_import">Bitte zuerst den Import abwarten.</string>
+    <string name="cat_fg">Frame Generation</string>
+    <string name="cat_fg_sum">Flüssigeres Bild mit LSFG (experimentell)</string>
+    <string name="fg_dll_pick">Antippen und aus dem Lossless-Scaling-Ordner wählen</string>
+    <string name="fg_dll_ready">Hinzugefügt</string>
+    <string name="fg_dll_bad">Das ist nicht Lossless.dll.</string>
+    <string name="fg_need_dll">Zuerst Lossless.dll wählen.</string>
+    <string name="setting_fg_mode">Erzeugung: %1$s</string>
+    <string name="setting_fg_perf">Leistungsmodus: %1$s</string>
+    <string name="setting_fg_flow">Bewegungsdetail: %1$d%%</string>
+    <string name="fg_status">Letzter Spielstart</string>
+    <string name="fg_status_none">Noch keine Meldung</string>
 </resources>

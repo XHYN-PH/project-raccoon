@@ -190,4 +190,15 @@
     <string name="color_red">أحمر</string>
     <string name="color_orange">برتقالي</string>
     <string name="status_wait_import">انتظر حتى ينتهي الاستيراد.</string>
+    <string name="cat_fg">توليد الإطارات</string>
+    <string name="cat_fg_sum">صورة أنعم باستخدام LSFG (تجريبي)</string>
+    <string name="fg_dll_pick">اضغط واختر الملف من مجلد Lossless Scaling</string>
+    <string name="fg_dll_ready">تمت إضافته</string>
+    <string name="fg_dll_bad">هذا ليس ملف Lossless.dll.</string>
+    <string name="fg_need_dll">اختر ملف Lossless.dll أولاً.</string>
+    <string name="setting_fg_mode">التوليد: %1$s</string>
+    <string name="setting_fg_perf">وضع الأداء: %1$s</string>
+    <string name="setting_fg_flow">دقة الحركة: %1$d%%</string>
+    <string name="fg_status">آخر تشغيل</string>
+    <string name="fg_status_none">لا يوجد تقرير بعد</string>
 </resources>
