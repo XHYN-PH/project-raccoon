@@ -10,6 +10,9 @@
 #define VK_NO_PROTOTYPES 1
 #endif
 #include <vulkan/vulkan.h>
+#ifndef VK_API_VERSION_1_3 // the headers of DXVK 1.9.2 predate Vulkan 1.3
+#define VK_API_VERSION_1_3 VK_MAKE_VERSION(1, 3, 0)
+#endif
 
 #include <dlfcn.h>
 #include <time.h>
