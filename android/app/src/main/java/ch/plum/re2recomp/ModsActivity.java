@@ -143,10 +143,10 @@ public class ModsActivity extends Activity {
             sw.setTextColor(Ui.TEXT);
             sw.setChecked(m.enabled);
             sw.setEnabled(!busy);
-            sw.setOnCheckedChangeListener((v, on) -> {
-                try { mods.setEnabled(m.id, on); } catch (Exception e) { fail(e); }
-                list.post(this::refresh);
-            });
+            sw.setOnCheckedChangeListener((v, on) -> list.post(() -> run(() -> {
+                mods.setEnabled(m.id, on);
+                return "";
+            })));
             row.addView(sw, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             row.setBackground(Ui.round(this, Ui.CARD, 20));
             row.setPadding(dp(16), dp(10), dp(10), dp(10));
@@ -157,10 +157,10 @@ public class ModsActivity extends Activity {
             del.setOnClickListener(v -> new AlertDialog.Builder(this)
                     .setMessage(getString(R.string.mods_delete_confirm, m.name))
                     .setNegativeButton(R.string.btn_cancel, null)
-                    .setPositiveButton(R.string.mods_delete, (d, w) -> {
-                        try { mods.remove(m.id); } catch (Exception e) { fail(e); }
-                        refresh();
-                    })
+                    .setPositiveButton(R.string.mods_delete, (d, w) -> run(() -> {
+                        mods.remove(m.id);
+                        return "";
+                    }))
                     .show());
             row.addView(del);
             LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
@@ -191,7 +191,7 @@ public class ModsActivity extends Activity {
     /** Runs a file operation off the UI thread and shows its result. */
     private void run(Job job) {
         setBusy(true);
-        status.setText(R.string.mods_adding);
+        status.setText(R.string.mods_working);
         new Thread(() -> {
             String msg;
             try {

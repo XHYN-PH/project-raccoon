@@ -116,7 +116,7 @@
     <string name="imp_write_failed">cannot write: %1$s</string>
     <string name="btn_mods">Mods</string>
     <string name="mods_title">Mods</string>
-    <string name="mods_hint">PAK mods made for the DirectX 11 non-RT version, as .pak or .zip (a zip with a natives folder is converted). If two mods change the same file, the lower one in the list wins. Close the game before changing mods.</string>
+    <string name="mods_hint">PAK mods made for the DirectX 11 non-RT version, as .pak or .zip (a zip may hold a natives folder, as used by Fluffy). If two mods change the same file, the lower one in the list wins. Close the game before changing mods.</string>
     <string name="mods_add">Add Mod</string>
     <string name="mods_adding">Adding mod…</string>
     <string name="mods_added">Mods added: %1$d</string>
@@ -162,4 +162,5 @@
     <string name="pad_mods">Mods</string>
     <string name="pad_exit">Back to launcher</string>
     <string name="pad_exit_confirm">The game will close. Progress since your last save is lost.</string>
+    <string name="mods_working">Working, please wait…</string>
 </resources>

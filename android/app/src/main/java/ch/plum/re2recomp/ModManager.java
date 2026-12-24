@@ -11,7 +11,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 /**
- * Manages .pak mods. Enabled mods are renamed to re_chunk_000.pak.patch_NNN.pak, numbered right
+ * Manages mods. Loose natives mods are installed by {@link LooseDeploy}. For .pak mods: Enabled mods are renamed to re_chunk_000.pak.patch_NNN.pak, numbered right
  * after the game's own patches; disabled mods are parked in &lt;gameDir&gt;/.mods/.
  * Pure Java (no Android APIs) so it can be tested on a desktop JVM.
  */
@@ -21,6 +21,7 @@ final class ModManager {
         final long size;
         boolean enabled;
         int slot; /* 0 = parked in the store */
+        boolean loose; /* natives folder under .mods/<id>/ instead of a .pak */
         Mod(String id, String name, long size, boolean enabled, int slot) {
             this.id = id; this.name = name; this.size = size; this.enabled = enabled; this.slot = slot;
         }
@@ -43,6 +44,10 @@ final class ModManager {
 
     private File parked(Mod m) { return new File(store, m.id + ".pak"); }
 
+    private File folder(Mod m) { return new File(store, m.id); }
+
+    private LooseDeploy loose() { return new LooseDeploy(game, store); }
+
     private File slotFile(int n) {
         return new File(game, String.format(Locale.ROOT, "re_chunk_000.pak.patch_%03d.pak", n));
     }
@@ -51,9 +56,14 @@ final class ModManager {
         if (!manifest.isFile()) return;
         for (String line : Files.readAllLines(manifest.toPath(), StandardCharsets.UTF_8)) {
             String[] f = line.split("\t");
-            if (f.length != 5) continue;
+            if (f.length != 5 && f.length != 6) continue;
             try {
                 Mod m = new Mod(f[0], f[1], Long.parseLong(f[2]), "1".equals(f[3]), Integer.parseInt(f[4]));
+                if (f.length == 6) {
+                    m.loose = true;
+                    if (folder(m).isDirectory()) mods.add(m);
+                    continue;
+                }
                 /* Interrupted rename, or the slot was overwritten by a game re-import. */
                 if (parked(m).isFile()) m.slot = 0;
                 else if (m.slot == 0 || slotFile(m.slot).length() != m.size) continue;
@@ -66,7 +76,7 @@ final class ModManager {
         StringBuilder sb = new StringBuilder();
         for (Mod m : mods) {
             sb.append(m.id).append('\t').append(m.name).append('\t').append(m.size).append('\t')
-              .append(m.enabled ? '1' : '0').append('\t').append(m.slot).append('\n');
+              .append(m.enabled ? '1' : '0').append('\t').append(m.slot).append(m.loose ? "\tL\n" : "\n");
         }
         File tmp = new File(store, "mods.tmp");
         Files.write(tmp.toPath(), sb.toString().getBytes(StandardCharsets.UTF_8));
@@ -98,6 +108,7 @@ final class ModManager {
 
     /** Renumbers enabled mods so the patch sequence has no gaps. Later in the list wins. */
     private void apply() throws IOException {
+        loose().undo(); /* before any PAK is renamed: the journal refers to them by name */
         for (Mod m : mods) {
             if (m.slot == 0) continue;
             move(slotFile(m.slot), parked(m));
@@ -106,13 +117,24 @@ final class ModManager {
         }
         int next = gamePatchTop() + 1;
         for (Mod m : mods) {
-            if (!m.enabled) continue;
+            if (!m.enabled || m.loose) continue;
             if (next > 999) throw new IOException("too many patch files");
             m.slot = next++;
             save(); /* record the intent first so load() can recover */
             move(parked(m), slotFile(m.slot));
         }
         save();
+        List<File> roots = new ArrayList<>();
+        for (Mod m : mods) if (m.loose && m.enabled) roots.add(folder(m));
+        try {
+            loose().install(roots);
+        } catch (IOException e) {
+            /* All or nothing: put the originals back and show the mods as off. */
+            loose().undo();
+            for (Mod m : mods) if (m.loose) m.enabled = false;
+            save();
+            throw e;
+        }
     }
 
     void setEnabled(String id, boolean on) throws IOException {
@@ -140,7 +162,8 @@ final class ModManager {
         for (Iterator<Mod> it = mods.iterator(); it.hasNext();) {
             Mod m = it.next();
             if (!m.id.equals(id)) continue;
-            if (parked(m).exists() && !parked(m).delete()) throw new IOException("cannot delete: " + m.name);
+            if (m.loose) delete(folder(m));
+            else if (parked(m).exists() && !parked(m).delete()) throw new IOException("cannot delete: " + m.name);
             it.remove();
         }
         save();
@@ -157,11 +180,13 @@ final class ModManager {
             return 1;
         }
         if (!lower.endsWith(".zip")) return 0;
-        Map<String, PakBuilder> loose = new LinkedHashMap<>();
+        Map<String, File> folders = new LinkedHashMap<>(); /* path inside the zip -> staging folder */
+        Map<String, Long> sizes = new HashMap<>();
         Map<String, String> names = new HashMap<>();
         int added = 0;
         try {
             ZipInputStream zip = new ZipInputStream(in);
+            byte[] buf = new byte[1 << 16];
             for (ZipEntry e; (e = zip.getNextEntry()) != null;) {
                 if (e.isDirectory()) continue;
                 String path = e.getName().replace('\\', '/');
@@ -169,13 +194,22 @@ final class ModManager {
                 String key = "/" + path.toLowerCase(Locale.ROOT);
                 int at = key.indexOf("/natives/"); /* also the index of "natives" within path */
                 if (at >= 0) {
-                    String root = path.substring(0, at);
-                    PakBuilder pb = loose.get(root);
-                    if (pb == null) {
-                        pb = new PakBuilder(new File(store, UUID.randomUUID() + ".data"));
-                        loose.put(root, pb);
+                    String root = path.substring(0, at), rest = path.substring(at + "natives/".length());
+                    if (("/" + rest + "/").contains("/../")) throw new IOException("unsafe path: " + path);
+                    File dir = folders.get(root);
+                    if (dir == null) {
+                        dir = new File(store, UUID.randomUUID() + ".part");
+                        folders.put(root, dir);
+                        sizes.put(root, 0L);
                     }
-                    pb.add(path.substring(at), zip);
+                    File out = new File(dir, "natives/" + rest);
+                    if (!out.getParentFile().isDirectory() && !out.getParentFile().mkdirs())
+                        throw new IOException("cannot write: " + rest);
+                    long size = sizes.get(root);
+                    try (OutputStream os = new FileOutputStream(out)) {
+                        for (int r; (r = zip.read(buf)) > 0; size += r) os.write(buf, 0, r);
+                    }
+                    sizes.put(root, size);
                 } else if (n.equalsIgnoreCase("modinfo.ini")) {
                     String name = modName(zip);
                     if (name != null) names.put(path.substring(0, path.length() - n.length()), name);
@@ -185,32 +219,35 @@ final class ModManager {
                 }
             }
             /* Several folders are usually alternatives of one mod: add them off and let the user pick. */
-            boolean on = loose.size() == 1;
+            boolean on = folders.size() == 1;
             String zipName = fileName.substring(0, fileName.length() - 4);
-            for (Map.Entry<String, PakBuilder> r : loose.entrySet()) {
+            for (Map.Entry<String, File> r : folders.entrySet()) {
                 String root = r.getKey(), name = names.get(root);
                 if (name == null) {
                     String dir = root.isEmpty() ? "" : root.substring(root.lastIndexOf('/', root.length() - 2) + 1,
                             root.length() - 1);
                     name = dir.isEmpty() ? zipName : dir;
                 }
-                String id = UUID.randomUUID().toString();
-                File part = new File(store, id + ".part"), pak = new File(store, id + ".pak");
-                long size;
-                try {
-                    size = r.getValue().write(part);
-                    move(part, pak);
-                } finally {
-                    part.delete();
-                }
-                mods.add(new Mod(id, clean(name), size, on, 0));
+                Mod m = new Mod(UUID.randomUUID().toString(), clean(name), sizes.get(root), on, 0);
+                m.loose = true;
+                move(r.getValue(), folder(m));
+                mods.add(m);
                 added++;
             }
-            if (!loose.isEmpty()) apply();
+            if (!folders.isEmpty()) {
+                save();
+                apply();
+            }
         } finally {
-            for (PakBuilder pb : loose.values()) pb.close();
+            for (File dir : folders.values()) if (dir.exists()) delete(dir);
         }
         return added;
+    }
+
+    private static void delete(File f) throws IOException {
+        File[] list = f.listFiles();
+        if (list != null) for (File c : list) delete(c);
+        if (!f.delete() && f.exists()) throw new IOException("cannot delete: " + f.getName());
     }
 
     private static String clean(String name) { return name.replaceAll("[\\t\\r\\n]", " ").trim(); }

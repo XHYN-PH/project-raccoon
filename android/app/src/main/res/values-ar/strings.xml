@@ -116,7 +116,7 @@
     <string name="imp_write_failed">تعذرت الكتابة: %1$s</string>
     <string name="btn_mods">المودات</string>
     <string name="mods_title">المودات</string>
-    <string name="mods_hint">مودات لنسخة DirectX 11 non-RT بصيغة pak أو zip (ملف zip الذي فيه مجلد natives يتم تحويله). إذا عدّل مودان نفس الملف، يفوز الأسفل في القائمة. أغلق اللعبة قبل تغيير المودات.</string>
+    <string name="mods_hint">مودات لنسخة DirectX 11 non-RT بصيغة pak أو zip (يمكن أن يحتوي zip على مجلد natives مثل Fluffy). إذا عدّل مودان نفس الملف، يفوز الأسفل في القائمة. أغلق اللعبة قبل تغيير المودات.</string>
     <string name="mods_add">إضافة مود</string>
     <string name="mods_adding">جارٍ إضافة المود…</string>
     <string name="mods_added">المودات المضافة: %1$d</string>
@@ -162,4 +162,5 @@
     <string name="pad_mods">المودات</string>
     <string name="pad_exit">الرجوع للانشر</string>
     <string name="pad_exit_confirm">ستغلق اللعبة، وسيضيع التقدم منذ آخر حفظ.</string>
+    <string name="mods_working">جارٍ التنفيذ، انتظر…</string>
 </resources>
