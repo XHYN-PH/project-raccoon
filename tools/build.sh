@@ -136,6 +136,7 @@ VER=$(grep -o 'versionName = "[^"]*"' android/app/build.gradle.kts | cut -d'"' -
 mkdir -p out
 RAW="android/app/build/outputs/apk/release/app-release.apk"
 ALIGNED="$ROOT/work/re2-aligned.apk"
+mkdir -p "$ROOT/work"  # only the throwaway-key branch above created it
 if [ "$MODE" = "aot" ]; then
   OUT="out/ProjectRaccoon-Android-AOT-$VER.apk"
 else
