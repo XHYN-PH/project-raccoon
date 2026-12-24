@@ -67,7 +67,7 @@ void report(const std::string& text) {
     static std::string last;
     if (text == last) return;
     last = text;
-    hp_dxvk_log(2, ("[framegen] " + text).c_str());
+    hp_dxvk_log(3, ("[framegen] " + text).c_str());  // warn level: reaches runtime.log
     if (g_cfg.statusPath.empty()) return;
     if (FILE* f = std::fopen(g_cfg.statusPath.c_str(), "w")) {
         std::fputs(text.c_str(), f);
@@ -174,6 +174,10 @@ std::map<VkSwapchainKHR, Chain> g_chains;
 VkDevice g_engineDevice = VK_NULL_HANDLE;
 uint64_t g_preparedKey = 0;
 uint64_t g_lastPresentNs = 0, g_intervalNs = 0;
+uint64_t g_gaps[9] = {};  // recent game frame times; their median ignores single hitches
+uint32_t g_gapAt = 0;
+uint32_t g_statFrames = 0, g_statShown = 0;
+uint64_t g_statStartNs = 0;
 
 template <typename T>
 T inst(const char* name) {
@@ -506,6 +510,7 @@ VkSemaphore generate(const Device& d, Chain& c, VkQueue queue, VkSwapchainKHR sw
         barrier(d, copy, c.images[index], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
         d.EndCommandBuffer(copy);
         if (submit(d, queue, copy, 1, &c.acquired[g], c.presentReady[index]) != VK_SUCCESS) break;
+        const uint64_t presentedAt = nowNs();
         VkPresentInfoKHR p{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
         p.waitSemaphoreCount = 1;
         p.pWaitSemaphores = &c.presentReady[index];
@@ -514,16 +519,29 @@ VkSemaphore generate(const Device& d, Chain& c, VkQueue queue, VkSwapchainKHR sw
         p.pImageIndices = &index;
         d.QueuePresentKHR(queue, &p);
         shown++;
-        // On a display faster than the output rate, spread the frames over the game's frame time.
+        // Give this frame its share of the game's frame time before the next one goes out. On a display that
+        // is no faster than the output rate, FIFO already spaces them and no wait is needed.
         const uint64_t step = intervalNs / (gens + 1);
-        if (step > uint64_t(1.5e9 / g_cfg.hz) && step < 50'000'000) usleep(useconds_t(step / 1000 - 1000));
+        if (step > uint64_t(1.1e9 / g_cfg.hz) && step < 50'000'000) {
+            const uint64_t due = presentedAt + step, now = nowNs();
+            if (due > now) usleep(useconds_t((due - now) / 1000));
+        }
     }
     d.QueueSubmit(queue, 0, nullptr, c.fence);
 
-    char line[96];
-    std::snprintf(line, sizeof line, "%s x%u at %ux%u", shown ? "running" : "waiting for steady frames", g_cfg.mult,
-                  c.size.width, c.size.height);
-    if (shown || c.frames > 120) report(line);
+    // Every 150 game frames: what really happened, for the launcher page and the log.
+    if (!g_statStartNs) g_statStartNs = nowNs();
+    g_statShown += shown;
+    if (++g_statFrames == 150) {
+        const double seconds = double(nowNs() - g_statStartNs) / 1e9;
+        char line[160];
+        std::snprintf(line, sizeof line, "%s x%u at %ux%u | game %.0f fps | +%.0f generated per second | screen %.0f Hz",
+                      g_statShown ? "running" : "waiting for steady frames", g_cfg.mult, c.size.width, c.size.height,
+                      150.0 / seconds, g_statShown / seconds, double(g_cfg.hz));
+        report(line);
+        g_statFrames = g_statShown = 0;
+        g_statStartNs = nowNs();
+    }
     return ready;
 }
 
@@ -627,8 +645,11 @@ VKAPI_ATTR VkResult VKAPI_CALL hookQueuePresent(VkQueue queue, const VkPresentIn
     }
     const uint64_t now = nowNs();
     if (g_lastPresentNs && now - g_lastPresentNs < 200'000'000) {
-        const uint64_t gap = now - g_lastPresentNs;
-        g_intervalNs = g_intervalNs ? (g_intervalNs * 7 + gap) / 8 : gap;
+        g_gaps[g_gapAt++ % 9] = now - g_lastPresentNs;
+        uint64_t sorted[9];
+        std::copy(g_gaps, g_gaps + 9, sorted);
+        std::sort(sorted, sorted + 9);
+        g_intervalNs = sorted[4];
     }
     g_lastPresentNs = now;
 
