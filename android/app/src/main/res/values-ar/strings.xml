@@ -43,6 +43,11 @@
     <string name="opt_off">إيقاف</string>
     <string name="opt_auto">تلقائي</string>
     <string name="setting_fps_hud">إظهار المؤشر: %1$s</string>
+    <string name="setting_tso">وضع الترجمة: %1$s</string>
+    <string name="tso_accurate">دقيق</string>
+    <string name="tso_balanced">متوازن</string>
+    <string name="tso_fast">سريع (تجريبي)</string>
+    <string name="setting_pause">تهدئة الانتظار: %1$s</string>
     <string name="setting_turbo">تيربو Adreno: %1$s</string>
     <string name="setting_perf_log">سجل الأداء: %1$s</string>
     <string name="setting_cpu_cores">أنوية المعالج: %1$s</string>

@@ -53,6 +53,8 @@ public class Launcher extends Activity {
     static final String PREF_FPS_HUD = "fps_hud";
     static final String PREF_ADRENO_TURBO = "adreno_turbo";
     static final String PREF_PERF_LOG = "perf_log";
+    static final String PREF_TSO = "tso_mode";          // 3 accurate (default), 2 balanced, 1 fast
+    static final String PREF_PAUSE = "pause_stall";
     static final String PREF_CPU_CORES = "cpu_cores";         // auto | 6 | 4 | 8
     static final String PREF_SHADER_THREADS = "shader_threads"; // 2 | 4
     static final String PREF_ASPECT = "aspect_mode";          // full | 16_9 | 16_10 | 4_3
@@ -107,7 +109,7 @@ public class Launcher extends Activity {
     private ProgressBar bar;
     private Button play, importBtn, packBtn, cancelBtn;
     private Button presetBtn, resBtn, fpsBtn, touchBtn, drvBtn, importDrvBtn, removeDrvBtn, clearJitBtn, copyLogBtn, exportLogBtn;
-    private Button hudBtn, turboBtn, perfLogBtn, cpuBtn, shaderBtn, aspectBtn, interlacedBtn, gpuProfBtn, frameQueueBtn, tbdrSafeBtn;
+    private Button tsoBtn, pauseBtn, hudBtn, turboBtn, perfLogBtn, cpuBtn, shaderBtn, aspectBtn, interlacedBtn, gpuProfBtn, frameQueueBtn, tbdrSafeBtn;
     private Button dxvkBtn, asyncBtn, vramBtn, rumbleBtn;
     private android.os.ParcelFileDescriptor packFd;
     private GameImporter importer;
@@ -291,6 +293,11 @@ public class Launcher extends Activity {
         hudBtn.setText(getString(R.string.setting_fps_hud, getString(hud ? R.string.opt_on : R.string.opt_off)));
         boolean turbo = p.getBoolean(PREF_ADRENO_TURBO, false);
         turboBtn.setText(getString(R.string.setting_turbo, getString(turbo ? R.string.opt_on : R.string.opt_off)));
+        int tso = p.getInt(PREF_TSO, 3);
+        tsoBtn.setText(getString(R.string.setting_tso, getString(tso == 1 ? R.string.tso_fast
+                : tso == 2 ? R.string.tso_balanced : R.string.tso_accurate)));
+        pauseBtn.setText(getString(R.string.setting_pause,
+                getString(p.getBoolean(PREF_PAUSE, false) ? R.string.opt_on : R.string.opt_off)));
         boolean perf = p.getBoolean(PREF_PERF_LOG, true);
         perfLogBtn.setText(getString(R.string.setting_perf_log, getString(perf ? R.string.opt_on : R.string.opt_off)));
 
@@ -395,7 +402,7 @@ public class Launcher extends Activity {
 
         for (Button b : new Button[] { fgDllBtn, fgModeBtn, fgPerfBtn, fgFlowBtn, fgStatusBtn, padStyleBtn, padOpacityBtn, padScaleBtn, hudSizeBtn, hudBgBtn, langBtn,
                 hudItemBtns[0], hudItemBtns[1], hudItemBtns[2], hudItemBtns[3], hudItemBtns[4],
-                presetBtn, resBtn, fpsBtn, touchBtn, drvBtn, hudBtn, turboBtn, perfLogBtn,
+                presetBtn, resBtn, fpsBtn, touchBtn, drvBtn, tsoBtn, pauseBtn, hudBtn, turboBtn, perfLogBtn,
                 cpuBtn, shaderBtn, aspectBtn, interlacedBtn, gpuProfBtn, frameQueueBtn, tbdrSafeBtn,
                 dxvkBtn, asyncBtn, vramBtn, rumbleBtn }) {
             Ui.twoLines(b);
@@ -476,6 +483,8 @@ public class Launcher extends Activity {
           .append(" hud=").append(p.getBoolean(PREF_FPS_HUD, false))
           .append(" turbo=").append(p.getBoolean(PREF_ADRENO_TURBO, false))
           .append(" perf=").append(p.getBoolean(PREF_PERF_LOG, true))
+          .append(" tso=").append(p.getInt(PREF_TSO, 3))
+          .append(" pause=").append(p.getBoolean(PREF_PAUSE, false))
           .append(" cpu=").append(p.getString(PREF_CPU_CORES, "auto"))
           .append(" shaders=").append(p.getString(PREF_SHADER_THREADS, "2")).append('\n');
         VulkanDriverManager.CustomDriver cd = VulkanDriverManager.findSelected(this, p);
@@ -798,7 +807,7 @@ public class Launcher extends Activity {
         section(R.string.cat_drivers, R.string.cat_drivers_sum, R.drawable.ic_chip,
                 drvBtn, importDrvBtn, removeDrvBtn, dxvkBtn, asyncBtn);
         section(R.string.cat_perf, R.string.cat_perf_sum, R.drawable.ic_speed,
-                turboBtn, cpuBtn, shaderBtn, vramBtn, frameQueueBtn, tbdrSafeBtn);
+                tsoBtn, pauseBtn, turboBtn, cpuBtn, shaderBtn, vramBtn, frameQueueBtn, tbdrSafeBtn);
         Button[] look = new Button[accentBtns.length + 1];
         look[0] = langBtn;
         System.arraycopy(accentBtns, 0, look, 1, accentBtns.length);
@@ -1038,6 +1047,19 @@ public class Launcher extends Activity {
         turboBtn.setOnClickListener(v -> {
             SharedPreferences p = Ui.prefs(this);
             p.edit().putBoolean(PREF_ADRENO_TURBO, !p.getBoolean(PREF_ADRENO_TURBO, false)).apply();
+            updateSettingButtons();
+        });
+        tsoBtn = new Button(this);
+        tsoBtn.setOnClickListener(v -> {
+            SharedPreferences p = Ui.prefs(this);
+            int tso = p.getInt(PREF_TSO, 3);
+            p.edit().putInt(PREF_TSO, tso <= 1 ? 3 : tso - 1).apply();
+            updateSettingButtons();
+        });
+        pauseBtn = new Button(this);
+        pauseBtn.setOnClickListener(v -> {
+            SharedPreferences p = Ui.prefs(this);
+            p.edit().putBoolean(PREF_PAUSE, !p.getBoolean(PREF_PAUSE, false)).apply();
             updateSettingButtons();
         });
         perfLogBtn = new Button(this);
@@ -1368,6 +1390,8 @@ public class Launcher extends Activity {
         i.putExtra("fps_hud", p.getBoolean(PREF_FPS_HUD, false));
         i.putExtra("adreno_turbo", p.getBoolean(PREF_ADRENO_TURBO, false));
         i.putExtra("perf_log", p.getBoolean(PREF_PERF_LOG, true));
+        i.putExtra("tso_mode", p.getInt(PREF_TSO, 3));
+        i.putExtra("pause_stall", p.getBoolean(PREF_PAUSE, false));
         i.putExtra("cpu_cores", p.getString(PREF_CPU_CORES, "auto"));
         i.putExtra("shader_threads", p.getString(PREF_SHADER_THREADS, "2"));
         i.putExtra("aspect_mode", p.getString(PREF_ASPECT, "full"));

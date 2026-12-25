@@ -43,6 +43,11 @@
     <string name="opt_off">Off</string>
     <string name="opt_auto">Auto</string>
     <string name="setting_fps_hud">Show monitor: %1$s</string>
+    <string name="setting_tso">Translation mode: %1$s</string>
+    <string name="tso_accurate">Accurate</string>
+    <string name="tso_balanced">Balanced</string>
+    <string name="tso_fast">Fast (experimental)</string>
+    <string name="setting_pause">Gentle spin-wait: %1$s</string>
     <string name="setting_turbo">Adreno Turbo: %1$s</string>
     <string name="setting_perf_log">Telemetry Log: %1$s</string>
     <string name="setting_cpu_cores">CPU Cores: %1$s</string>

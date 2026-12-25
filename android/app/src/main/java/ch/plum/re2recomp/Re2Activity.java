@@ -188,6 +188,8 @@ public class Re2Activity extends SDLActivity {
         boolean fpsHud = (in != null && in.hasExtra("fps_hud")) ? in.getBooleanExtra("fps_hud", false) : prefs.getBoolean(Launcher.PREF_FPS_HUD, false);
         boolean adrenoTurbo = (in != null && in.hasExtra("adreno_turbo")) ? in.getBooleanExtra("adreno_turbo", false) : prefs.getBoolean(Launcher.PREF_ADRENO_TURBO, false);
         boolean perfLog = (in != null && in.hasExtra("perf_log")) ? in.getBooleanExtra("perf_log", true) : prefs.getBoolean(Launcher.PREF_PERF_LOG, true);
+        int tsoMode = (in != null && in.hasExtra("tso_mode")) ? in.getIntExtra("tso_mode", 3) : prefs.getInt(Launcher.PREF_TSO, 3);
+        boolean pauseStall = (in != null && in.hasExtra("pause_stall")) ? in.getBooleanExtra("pause_stall", false) : prefs.getBoolean(Launcher.PREF_PAUSE, false);
         String cpuCores = (in != null && in.hasExtra("cpu_cores")) ? in.getStringExtra("cpu_cores") : prefs.getString(Launcher.PREF_CPU_CORES, "auto");
         String shaderThreads = (in != null && in.hasExtra("shader_threads")) ? in.getStringExtra("shader_threads") : prefs.getString(Launcher.PREF_SHADER_THREADS, "2");
         String aspectMode = (in != null && in.hasExtra("aspect_mode")) ? in.getStringExtra("aspect_mode") : prefs.getString(Launcher.PREF_ASPECT, "full");
@@ -206,6 +208,8 @@ public class Re2Activity extends SDLActivity {
         nativeSetenv("DXVK_HUD", fpsHud ? "fps" : "");
         nativeSetenv("RE2_ADRENO_TURBO", adrenoTurbo ? "1" : "0");
         nativeSetenv("W64_PROF", perfLog ? "1" : "0");
+        nativeSetenv("SE64_JIT_TSO", String.valueOf(tsoMode));
+        nativeSetenv("SE64_JIT_PAUSE", pauseStall ? "1" : "0");
         nativeSetenv("HP_STUTTER", perfLog ? "1" : "0");
         nativeSetenv("HP_GPU_PROF", gpuProf ? "1" : "0");
         nativeSetenv("HP_MAX_FRAME_LATENCY", String.valueOf(frameQueue));

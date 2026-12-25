@@ -44,9 +44,10 @@ pub enum HelperId {
     X87Op = 19,
     Unsupported = 20,
     CallNtDirect = 21,
+    Pause = 22,
 }
 
-pub const HELPER_COUNT: usize = 22;
+pub const HELPER_COUNT: usize = 23;
 
 /// Resolve a `HelperId` to its current process virtual address (ASLR-safe across runs).
 pub fn helper_address(id: u16) -> Option<u64> {
@@ -61,6 +62,7 @@ pub fn helper_address(id: u16) -> Option<u64> {
         6 => se_jit_call_nt_guest as *const () as usize,
         7 => se_jit_tail_nt_guest as *const () as usize,
         8 => se_jit_cpuid as *const () as usize,
+        22 => crate::lower::se_jit_pause as *const () as usize,
         9 => se_jit_xgetbv as *const () as usize,
         10 => se_jit_poll as *const () as usize,
         11 => se_jit_poll_nt as *const () as usize,

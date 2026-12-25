@@ -309,6 +309,28 @@ pub fn arm_tso_mode() -> u32 {
     })
 }
 
+/// `SE64_JIT_PAUSE=1`: translate x86 `PAUSE` into a real short stall, so guest spin-wait loops stop
+/// running flat out. Off by default: the generated code is then what it always was.
+pub fn pause_stall() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("SE64_JIT_PAUSE").map_or(false, |v| v == "1"))
+}
+
+/// Part of the code cache's file name: every setting that changes the generated code.
+pub fn cache_tag() -> u32 {
+    arm_tso_mode() | if pause_stall() { 16 } else { 0 }
+}
+
+/// `ISB` empties the pipeline, which takes about as long as an x86 `PAUSE`.
+#[no_mangle]
+pub unsafe extern "C" fn se_jit_pause(_c: *mut SeCpu) -> i32 {
+    #[cfg(target_arch = "aarch64")]
+    core::arch::asm!("isb", options(nostack, preserves_flags));
+    #[cfg(not(target_arch = "aarch64"))]
+    core::hint::spin_loop();
+    0
+}
+
 /// Identify synchronization functions (containing LOCK/XCHG-mem/CMPXCHG/XADD/PAUSE/FENCE)
 /// and invariant spin-wait basic blocks (small self-looping blocks polling an invariant
 /// memory address without writing memory or advancing the pointer).
@@ -2133,6 +2155,16 @@ impl<'a, 'b> Lowerer<'a, 'b> {
             | Mnemonic::Pause | Mnemonic::Lfence | Mnemonic::Sfence | Mnemonic::Mfence => {
                 if matches!(m, Mnemonic::Pause | Mnemonic::Mfence | Mnemonic::Sfence | Mnemonic::Lfence) {
                     self.b.ins().fence();
+                }
+                if m == Mnemonic::Pause && pause_stall() {
+                    // Shows in the log whether the game has any such loop at all.
+                    static SITES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+                    let n = SITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                    if n.is_power_of_two() {
+                        eprintln!("[jit] pause sites translated: {n}");
+                    }
+                    let fn_addr = self.helper_ptr(HelperId::Pause);
+                    self.b.ins().call_indirect(self.sig_cpu_i32, fn_addr, &[self.cpu]);
                 }
                 return Ok(false);
             }
