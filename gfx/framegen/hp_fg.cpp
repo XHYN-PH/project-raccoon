@@ -139,6 +139,7 @@ struct Device {
     VkPhysicalDevice physical = VK_NULL_HANDLE;
     PFN_vkGetDeviceProcAddr gdpa = nullptr;
     bool capable = false;  // the features the engine needs were enabled
+    bool timing = false;   // VK_GOOGLE_display_timing: a present can name the time it should appear
 #define X(n) PFN_vk##n n = nullptr;
     DEV_FNS(X)
 #undef X
@@ -158,6 +159,8 @@ struct Chain {
     Image input, target[kMaxGen];
     bool built = false, broken = false, layoutsDone = false;
     uint64_t frames = 0;
+    uint64_t nextSlot = 0;  // display time the next presented image is scheduled from
+    uint32_t presentId = 0;
 };
 
 struct QueueInfo {
@@ -240,8 +243,24 @@ VKAPI_ATTR VkResult VKAPI_CALL hookCreateDevice(VkPhysicalDevice pd, const VkDev
     }
 
     VkResult r = VK_ERROR_FEATURE_NOT_PRESENT;
+    bool timing = false;
     if (capable) {
         VkDeviceCreateInfo copy = *ci;
+        std::vector<const char*> extensions(ci->ppEnabledExtensionNames,
+                                            ci->ppEnabledExtensionNames + ci->enabledExtensionCount);
+        auto listExt = inst<PFN_vkEnumerateDeviceExtensionProperties>("vkEnumerateDeviceExtensionProperties");
+        uint32_t n = 0;
+        if (listExt && listExt(pd, nullptr, &n, nullptr) == VK_SUCCESS) {
+            std::vector<VkExtensionProperties> offered(n);
+            listExt(pd, nullptr, &n, offered.data());
+            for (const auto& e : offered)
+                if (!std::strcmp(e.extensionName, VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME)) timing = true;
+        }
+        if (timing) {
+            extensions.push_back(VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME);
+            copy.enabledExtensionCount = static_cast<uint32_t>(extensions.size());
+            copy.ppEnabledExtensionNames = extensions.data();
+        }
         VkPhysicalDeviceFeatures core{};
         VkPhysicalDeviceVulkanMemoryModelFeatures model{
             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES};
@@ -287,6 +306,7 @@ VKAPI_ATTR VkResult VKAPI_CALL hookCreateDevice(VkPhysicalDevice pd, const VkDev
     }
     if (r != VK_SUCCESS) {
         capable = false;
+        timing = false;
         r = create(pd, ci, a, out);
     }
     if (r != VK_SUCCESS) return r;
@@ -296,6 +316,7 @@ VKAPI_ATTR VkResult VKAPI_CALL hookCreateDevice(VkPhysicalDevice pd, const VkDev
     d.handle = *out;
     d.physical = pd;
     d.capable = capable;
+    d.timing = timing;
     d.gdpa = inst<PFN_vkGetDeviceProcAddr>("vkGetDeviceProcAddr");
 #define X(n) d.n = reinterpret_cast<PFN_vk##n>(d.gdpa(*out, "vk" #n));
     DEV_FNS(X)
@@ -456,7 +477,7 @@ bool engineReady(const Device& d, const Chain& c) {
 /* Records and submits everything for one game frame. Returns the semaphore the real frame's present must wait
  * on, or VK_NULL_HANDLE when nothing was submitted (the caller then presents exactly as DXVK asked). */
 VkSemaphore generate(const Device& d, Chain& c, VkQueue queue, VkSwapchainKHR swapchain,
-                     const VkPresentInfoKHR* info, uint64_t intervalNs) {
+                     const VkPresentInfoKHR* info, uint64_t intervalNs, uint64_t* realDue) {
     const uint32_t real = info->pImageIndices[0];
     if (real >= c.images.size() || !engineReady(d, c)) return VK_NULL_HANDLE;
     if (d.WaitForFences(d.handle, 1, &c.fence, VK_TRUE, 1'000'000'000) != VK_SUCCESS) return VK_NULL_HANDLE;
@@ -492,6 +513,20 @@ VkSemaphore generate(const Device& d, Chain& c, VkQueue queue, VkSwapchainKHR sw
     }
     c.layoutsDone = true;
 
+    // Spread the images over the game's frame time. With display timing the screen holds each one back itself
+    // and this thread never waits. That matters: it is the thread that feeds the GPU.
+    const uint64_t step = intervalNs / (gens + 1);
+    const bool paced = step > 0 && step < 50'000'000;
+    uint64_t slot = 0;
+    if (d.timing && paced) {
+        const uint64_t now = nowNs();
+        slot = std::min(std::max(now, c.nextSlot), now + step);
+        c.nextSlot = slot + step * (gens + 1);
+        const uint64_t early = uint64_t(0.5e9 / g_cfg.hz);  // half a refresh, so a vsync is not just missed
+        *realDue = slot + step * gens - early;
+        slot -= early;
+    }
+
     // The generated frames lie between the previous real frame and this one, so they go out first.
     uint32_t shown = 0;
     for (uint32_t g = 0; g < gens; g++) {
@@ -517,13 +552,15 @@ VkSemaphore generate(const Device& d, Chain& c, VkQueue queue, VkSwapchainKHR sw
         p.swapchainCount = 1;
         p.pSwapchains = &swapchain;
         p.pImageIndices = &index;
+        VkPresentTimeGOOGLE when{++c.presentId, slot + step * g};
+        VkPresentTimesInfoGOOGLE times{VK_STRUCTURE_TYPE_PRESENT_TIMES_INFO_GOOGLE, nullptr, 1, &when};
+        if (slot) p.pNext = &times;
         d.QueuePresentKHR(queue, &p);
         shown++;
-        // Give this frame its share of the game's frame time before the next one goes out. On a display that
-        // is no faster than the output rate, FIFO already spaces them and no wait is needed.
-        const uint64_t step = intervalNs / (gens + 1);
-        if (step > uint64_t(1.1e9 / g_cfg.hz) && step < 50'000'000) {
-            const uint64_t due = presentedAt + step, now = nowNs();
+        // Without display timing the wait has to happen here. It is capped so that a slow frame cannot make the
+        // next wait longer and slow the game down further.
+        if (!d.timing && step > uint64_t(1.1e9 / g_cfg.hz)) {
+            const uint64_t due = presentedAt + std::min<uint64_t>(step, 16'700'000), now = nowNs();
             if (due > now) usleep(useconds_t((due - now) / 1000));
         }
     }
@@ -534,10 +571,11 @@ VkSemaphore generate(const Device& d, Chain& c, VkQueue queue, VkSwapchainKHR sw
     g_statShown += shown;
     if (++g_statFrames == 150) {
         const double seconds = double(nowNs() - g_statStartNs) / 1e9;
-        char line[160];
-        std::snprintf(line, sizeof line, "%s x%u at %ux%u | game %.0f fps | +%.0f generated per second | asked for %.0f Hz",
+        char line[220];
+        std::snprintf(line, sizeof line, "%s x%u at %ux%u | game %.0f fps | +%.0f generated per second | asked for %.0f Hz | paced by %s",
                       g_statShown ? "running" : "waiting for steady frames", g_cfg.mult, c.size.width, c.size.height,
-                      150.0 / seconds, g_statShown / seconds, double(g_cfg.hz));
+                      150.0 / seconds, g_statShown / seconds, double(g_cfg.hz),
+                      d.timing ? "the screen" : "waiting");
         report(line);
         g_statFrames = g_statShown = 0;
         g_statStartNs = nowNs();
@@ -661,11 +699,15 @@ VKAPI_ATTR VkResult VKAPI_CALL hookQueuePresent(VkQueue queue, const VkPresentIn
         report("could not allocate the frame generation images");
         return d->QueuePresentKHR(queue, info);
     }
-    VkSemaphore ready = generate(*d, c, queue, it->first, info, g_intervalNs);
+    uint64_t realDue = 0;
+    VkSemaphore ready = generate(*d, c, queue, it->first, info, g_intervalNs, &realDue);
     if (!ready) return d->QueuePresentKHR(queue, info);
     VkPresentInfoKHR p = *info;
     p.waitSemaphoreCount = 1;
     p.pWaitSemaphores = &ready;
+    VkPresentTimeGOOGLE when{++c.presentId, realDue};
+    VkPresentTimesInfoGOOGLE times{VK_STRUCTURE_TYPE_PRESENT_TIMES_INFO_GOOGLE, info->pNext, 1, &when};
+    if (realDue) p.pNext = &times;
     return d->QueuePresentKHR(queue, &p);
 }
 
