@@ -19,13 +19,18 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <map>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "hp_fg.h"
@@ -125,6 +130,18 @@ struct Image {
     VkImageView view = VK_NULL_HANDLE;
 };
 
+// DXVK 1.9.2 comes with older headers that know neither of these, and calls neither.
+#ifdef VK_VERSION_1_3
+#define DEV_FNS_SUBMIT2(X) X(QueueSubmit2) X(QueueSubmit2KHR)
+#else
+#define DEV_FNS_SUBMIT2(X)
+#endif
+#ifdef VK_EXT_swapchain_maintenance1
+#define DEV_FNS_MAINT1(X) X(ReleaseSwapchainImagesEXT)
+#else
+#define DEV_FNS_MAINT1(X)
+#endif
+
 #define DEV_FNS(X)                                                                                                   \
     X(DestroyDevice) X(GetDeviceQueue) X(GetDeviceQueue2) X(CreateSwapchainKHR) X(DestroySwapchainKHR)               \
     X(GetSwapchainImagesKHR) X(AcquireNextImageKHR) X(QueuePresentKHR) X(QueueSubmit) X(DeviceWaitIdle)              \
@@ -132,7 +149,8 @@ struct Image {
     X(AllocateMemory) X(FreeMemory) X(BindImageMemory) X(CreateCommandPool) X(DestroyCommandPool)                    \
     X(AllocateCommandBuffers) X(BeginCommandBuffer) X(EndCommandBuffer) X(ResetCommandBuffer) X(CreateFence)         \
     X(DestroyFence) X(WaitForFences) X(ResetFences) X(CreateSemaphore) X(DestroySemaphore) X(CmdPipelineBarrier)     \
-    X(CmdCopyImage) X(CmdBlitImage)
+    X(CmdCopyImage) X(CmdBlitImage) X(QueueWaitIdle) X(QueueBindSparse)          \
+    X(AcquireNextImage2KHR) DEV_FNS_SUBMIT2(X) DEV_FNS_MAINT1(X)
 
 struct Device {
     VkDevice handle = VK_NULL_HANDLE;
@@ -188,6 +206,113 @@ uint64_t nowNs() {
     timespec t{};
     clock_gettime(CLOCK_MONOTONIC, &t);
     return uint64_t(t.tv_sec) * 1000000000ull + uint64_t(t.tv_nsec);
+}
+
+// --- presenter thread -------------------------------------------------------------------------------------
+// Presents are timed on a thread of our own, so waiting between two frames never holds back the thread DXVK
+// submits the game's GPU work from. Vulkan wants queue and swapchain calls serialised: every one of them that
+// DXVK makes is hooked and takes g_vk, as does the presenter. Lock order: g_mu, then g_vk. The presenter
+// takes neither g_mu nor any other lock while it holds g_vk.
+std::mutex g_vk;
+std::atomic<int32_t> g_presentResult{VK_SUCCESS};  // the worst result since DXVK was last told
+
+struct PresentJob {
+    PFN_vkQueuePresentKHR present;
+    VkQueue queue;
+    VkSwapchainKHR swapchain;
+    uint32_t index;
+    VkSemaphore wait;
+    VkFence fence;  // DXVK's present fence (swapchain_maintenance1), or null
+    uint64_t due;
+};
+
+struct Presenter {
+    std::mutex mu;
+    std::condition_variable wake, idle;
+    std::deque<PresentJob> jobs;
+    bool busy = false, started = false;
+
+    static void send(const PresentJob& j) {
+        VkPresentInfoKHR p{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
+        p.waitSemaphoreCount = 1;
+        p.pWaitSemaphores = &j.wait;
+        p.swapchainCount = 1;
+        p.pSwapchains = &j.swapchain;
+        p.pImageIndices = &j.index;
+#ifdef VK_EXT_swapchain_maintenance1
+        VkSwapchainPresentFenceInfoEXT f{VK_STRUCTURE_TYPE_SWAPCHAIN_PRESENT_FENCE_INFO_EXT};
+        f.swapchainCount = 1;
+        f.pFences = &j.fence;
+        if (j.fence) p.pNext = &f;
+#endif
+        VkResult r;
+        {
+            std::lock_guard<std::mutex> l(g_vk);
+            r = j.present(j.queue, &p);
+        }
+        if (r != VK_SUCCESS && (r < 0 || g_presentResult.load() == VK_SUCCESS)) g_presentResult.store(r);
+    }
+
+    void run() {
+        std::unique_lock<std::mutex> l(mu);
+        for (;;) {
+            if (jobs.empty()) {
+                idle.notify_all();
+                wake.wait(l);
+                continue;
+            }
+            const uint64_t now = nowNs();
+            if (jobs.front().due > now) {
+                wake.wait_for(l, std::chrono::nanoseconds(jobs.front().due - now));
+                continue;
+            }
+            const PresentJob j = jobs.front();
+            jobs.pop_front();
+            busy = true;
+            l.unlock();
+            send(j);
+            l.lock();
+            busy = false;
+        }
+    }
+
+    /* A new game frame has arrived: whatever is still waiting goes out now, then the new frames in order. */
+    void push(const std::vector<PresentJob>& more) {
+        std::lock_guard<std::mutex> l(mu);
+        if (!started) {
+            std::thread([this] { run(); }).detach();
+            started = true;
+        }
+        for (auto& j : jobs) j.due = 0;
+        jobs.insert(jobs.end(), more.begin(), more.end());
+        wake.notify_one();
+    }
+
+    /* Returns once nothing is left to present. Must not be called while holding g_vk. */
+    void drain() {
+        std::unique_lock<std::mutex> l(mu);
+        for (auto& j : jobs) j.due = 0;
+        wake.notify_one();
+        idle.wait(l, [this] { return jobs.empty() && !busy; });
+    }
+};
+Presenter& g_presenter = *new Presenter;  // never destroyed: its thread outlives static teardown
+
+/* vkAcquireNextImageKHR that never sleeps while holding g_vk: the presenter needs it to free an image. */
+template <typename F>
+VkResult pollAcquire(uint64_t timeoutNs, F acquire) {
+    const uint64_t start = nowNs();
+    for (;;) {
+        VkResult r;
+        {
+            std::lock_guard<std::mutex> l(g_vk);
+            r = acquire();
+        }
+        if (r != VK_NOT_READY && r != VK_TIMEOUT) return r;
+        if (!timeoutNs) return VK_NOT_READY;
+        if (nowNs() - start >= timeoutNs) return VK_TIMEOUT;
+        usleep(500);
+    }
 }
 
 // --- instance and device creation -------------------------------------------------------------------------
@@ -381,7 +506,10 @@ bool build(const Device& d, Chain& c, uint32_t family) {
 }
 
 void release(const Device& d, Chain& c) {
-    d.DeviceWaitIdle(d.handle);
+    {
+        std::lock_guard<std::mutex> l(g_vk);
+        d.DeviceWaitIdle(d.handle);
+    }
     destroyImage(d, c.input);
     for (auto& t : c.target) destroyImage(d, t);
     for (auto s : c.presentReady) d.DestroySemaphore(d.handle, s, nullptr);
@@ -422,7 +550,13 @@ VkResult submit(const Device& d, VkQueue q, VkCommandBuffer cb, uint32_t waits, 
     si.pCommandBuffers = &cb;
     si.signalSemaphoreCount = 1;
     si.pSignalSemaphores = &signal;
+    std::lock_guard<std::mutex> l(g_vk);
     return d.QueueSubmit(q, 1, &si, VK_NULL_HANDLE);
+}
+
+void signalFence(const Device& d, VkQueue q, VkFence fence) {
+    std::lock_guard<std::mutex> l(g_vk);
+    d.QueueSubmit(q, 0, nullptr, fence);
 }
 
 /* Brings the engine up as far as it can; true when it is ready for this frame size. */
@@ -442,6 +576,8 @@ bool engineReady(const Device& d, const Chain& c) {
     }
     const uint64_t key = uint64_t(c.size.width) | (uint64_t(c.size.height) << 20) | (uint64_t(c.format) << 40);
     if (key != g_preparedKey) {
+        g_presenter.drain();  // the engine waits for the device to be idle
+        std::lock_guard<std::mutex> l(g_vk);
         if (!g_engine.prepare(c.size.width, c.size.height, c.format, g_cfg.mult, g_cfg.hz, g_cfg.flow,
                               g_cfg.performance ? 1 : 0)) {
             report(g_engine.reason());
@@ -453,18 +589,18 @@ bool engineReady(const Device& d, const Chain& c) {
     return true;
 }
 
-/* Records and submits everything for one game frame. Returns the semaphore the real frame's present must wait
- * on, or VK_NULL_HANDLE when nothing was submitted (the caller then presents exactly as DXVK asked). */
-VkSemaphore generate(const Device& d, Chain& c, VkQueue queue, VkSwapchainKHR swapchain,
+/* Records and submits everything for one game frame and hands its presents to the presenter thread. Returns
+ * false when nothing was submitted (the caller then presents exactly as DXVK asked). */
+bool generate(const Device& d, Chain& c, VkQueue queue, VkSwapchainKHR swapchain,
                      const VkPresentInfoKHR* info, uint64_t intervalNs) {
     const uint32_t real = info->pImageIndices[0];
-    if (real >= c.images.size() || !engineReady(d, c)) return VK_NULL_HANDLE;
-    if (d.WaitForFences(d.handle, 1, &c.fence, VK_TRUE, 1'000'000'000) != VK_SUCCESS) return VK_NULL_HANDLE;
+    if (real >= c.images.size() || !engineReady(d, c)) return false;
+    if (d.WaitForFences(d.handle, 1, &c.fence, VK_TRUE, 1'000'000'000) != VK_SUCCESS) return false;
 
     const uint32_t want = std::min(g_cfg.mult - 1, kMaxGen);
     const uint32_t gens = std::min(g_engine.plan(want, ++c.frames), want);
 
-    if (!begin(d, c.mainCb)) return VK_NULL_HANDLE;
+    if (!begin(d, c.mainCb)) return false;
     VkCommandBuffer cb = c.mainCb;
     if (!c.layoutsDone) {
         barrier(d, cb, c.input.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
@@ -483,21 +619,28 @@ VkSemaphore generate(const Device& d, Chain& c, VkQueue queue, VkSwapchainKHR sw
         g_engine.generate(cb, g, g, c.target[g].image, c.target[g].view, c.size.width, c.size.height);
         barrier(d, cb, c.target[g].image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL);
     }
-    if (d.EndCommandBuffer(cb) != VK_SUCCESS) return VK_NULL_HANDLE;
+    if (d.EndCommandBuffer(cb) != VK_SUCCESS) return false;
     d.ResetFences(d.handle, 1, &c.fence);
     const VkSemaphore ready = c.presentReady[real];
     if (submit(d, queue, cb, info->waitSemaphoreCount, info->pWaitSemaphores, ready) != VK_SUCCESS) {
-        d.QueueSubmit(queue, 0, nullptr, c.fence);
-        return VK_NULL_HANDLE;
+        signalFence(d, queue, c.fence);
+        return false;
     }
     c.layoutsDone = true;
 
-    // The generated frames lie between the previous real frame and this one, so they go out first.
+    // The generated frames lie between the previous real frame and this one, so they go out first, each with
+    // its share of the game's frame time. On a display no faster than the output rate FIFO already spaces them.
+    uint64_t step = intervalNs / (gens + 1);
+    if (step <= uint64_t(1.1e9 / g_cfg.hz)) step = 0;
+    step = std::min<uint64_t>(step, 33'400'000);
+    const uint64_t start = nowNs();
+    std::vector<PresentJob> jobs;
     uint32_t shown = 0;
     for (uint32_t g = 0; g < gens; g++) {
         uint32_t index = 0;
-        const VkResult got = d.AcquireNextImageKHR(d.handle, swapchain, kAcquireTimeoutNs, c.acquired[g],
-                                                   VK_NULL_HANDLE, &index);
+        const VkResult got = pollAcquire(kAcquireTimeoutNs, [&] {
+            return d.AcquireNextImageKHR(d.handle, swapchain, 0, c.acquired[g], VK_NULL_HANDLE, &index);
+        });
         if (got != VK_SUCCESS && got != VK_SUBOPTIMAL_KHR) break;
         VkCommandBuffer copy = c.copyCb[g];
         begin(d, copy);
@@ -510,40 +653,36 @@ VkSemaphore generate(const Device& d, Chain& c, VkQueue queue, VkSwapchainKHR sw
         barrier(d, copy, c.images[index], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
         d.EndCommandBuffer(copy);
         if (submit(d, queue, copy, 1, &c.acquired[g], c.presentReady[index]) != VK_SUCCESS) break;
-        const uint64_t presentedAt = nowNs();
-        VkPresentInfoKHR p{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
-        p.waitSemaphoreCount = 1;
-        p.pWaitSemaphores = &c.presentReady[index];
-        p.swapchainCount = 1;
-        p.pSwapchains = &swapchain;
-        p.pImageIndices = &index;
-        d.QueuePresentKHR(queue, &p);
+        jobs.push_back({d.QueuePresentKHR, queue, swapchain, index, c.presentReady[index], VK_NULL_HANDLE,
+                        start + shown * step});
         shown++;
-        // Give this frame its share of the game's frame time before the next one goes out. On a display that
-        // is no faster than the output rate, FIFO already spaces them and no wait is needed.
-        const uint64_t step = intervalNs / (gens + 1);
-        if (step > uint64_t(1.1e9 / g_cfg.hz) && step < 50'000'000) {
-            // Capped at a 30 fps step, so a slow frame cannot lengthen the wait and slow the game further.
-            const uint64_t due = presentedAt + std::min<uint64_t>(step, 16'700'000), now = nowNs();
-            if (due > now) usleep(useconds_t((due - now) / 1000));
-        }
     }
-    d.QueueSubmit(queue, 0, nullptr, c.fence);
+    signalFence(d, queue, c.fence);
+
+    // The real frame last. Of what DXVK chained to its present only the fence has to survive the wait.
+    VkFence fence = VK_NULL_HANDLE;
+#ifdef VK_EXT_swapchain_maintenance1
+    if (auto* f = reinterpret_cast<VkSwapchainPresentFenceInfoEXT*>(
+            findStruct(info->pNext, VK_STRUCTURE_TYPE_SWAPCHAIN_PRESENT_FENCE_INFO_EXT)))
+        fence = f->pFences[0];
+#endif
+    jobs.push_back({d.QueuePresentKHR, queue, swapchain, real, ready, fence, start + shown * step});
+    g_presenter.push(jobs);
 
     // Every 150 game frames: what really happened, for the launcher page and the log.
     if (!g_statStartNs) g_statStartNs = nowNs();
     g_statShown += shown;
     if (++g_statFrames == 150) {
         const double seconds = double(nowNs() - g_statStartNs) / 1e9;
-        char line[160];
-        std::snprintf(line, sizeof line, "%s x%u at %ux%u | game %.0f fps | +%.0f generated per second | asked for %.0f Hz",
+        char line[200];
+        std::snprintf(line, sizeof line, "%s x%u at %ux%u | game %.0f fps | +%.0f generated per second | asked for %.0f Hz | own present thread",
                       g_statShown ? "running" : "waiting for steady frames", g_cfg.mult, c.size.width, c.size.height,
                       150.0 / seconds, g_statShown / seconds, double(g_cfg.hz));
         report(line);
         g_statFrames = g_statShown = 0;
         g_statStartNs = nowNs();
     }
-    return ready;
+    return true;
 }
 
 // --- hooks ------------------------------------------------------------------------------------------------
@@ -581,6 +720,9 @@ VKAPI_ATTR VkResult VKAPI_CALL hookCreateSwapchain(VkDevice h, const VkSwapchain
                   getCaps(d.physical, ci->surface, &caps) == VK_SUCCESS && (caps.supportedUsageFlags & need) == need;
     if (d.capable && !usable) report("unsupported: the screen surface cannot be copied");
 
+    g_presenter.drain();  // an old swapchain named in ci must not be in use
+    g_presentResult.store(VK_SUCCESS);
+    std::unique_lock<std::mutex> vk(g_vk);
     VkResult r = VK_ERROR_INITIALIZATION_FAILED;
     if (usable) {
         VkSwapchainCreateInfoKHR copy = *ci;
@@ -611,12 +753,14 @@ VKAPI_ATTR VkResult VKAPI_CALL hookCreateSwapchain(VkDevice h, const VkSwapchain
 VKAPI_ATTR void VKAPI_CALL hookDestroySwapchain(VkDevice h, VkSwapchainKHR sc, const VkAllocationCallbacks* a) {
     std::lock_guard<std::recursive_mutex> l(g_mu);
     Device& d = *deviceOf(h);
+    g_presenter.drain();
     auto it = g_chains.find(sc);
     if (it != g_chains.end()) {
         release(d, it->second);
         g_chains.erase(it);
         if (g_engineDevice == h) g_engine.reset();
     }
+    std::lock_guard<std::mutex> vk(g_vk);
     d.DestroySwapchainKHR(h, sc, a);
 }
 
@@ -624,6 +768,7 @@ VKAPI_ATTR void VKAPI_CALL hookDestroyDevice(VkDevice h, const VkAllocationCallb
     std::lock_guard<std::recursive_mutex> l(g_mu);
     Device* d = deviceOf(h);
     if (!d) return;
+    g_presenter.drain();
     if (g_engineDevice == h) {
         d->DeviceWaitIdle(h);
         g_engine.destroy();
@@ -637,12 +782,19 @@ VKAPI_ATTR void VKAPI_CALL hookDestroyDevice(VkDevice h, const VkAllocationCallb
     destroy(h, a);
 }
 
+/* Presents on the caller's thread, after everything the presenter still holds. */
+VkResult presentNow(const Device& d, VkQueue queue, const VkPresentInfoKHR* info) {
+    g_presenter.drain();
+    std::lock_guard<std::mutex> l(g_vk);
+    return d.QueuePresentKHR(queue, info);
+}
+
 VKAPI_ATTR VkResult VKAPI_CALL hookQueuePresent(VkQueue queue, const VkPresentInfoKHR* info) {
     std::lock_guard<std::recursive_mutex> l(g_mu);
     Device* d = deviceOfQueue(queue);
     if (!d) {  // a queue we never saw: fall back to the only device there is
         d = &g_devices.begin()->second;
-        return d->QueuePresentKHR(queue, info);
+        return presentNow(*d, queue, info);
     }
     const uint64_t now = nowNs();
     if (g_lastPresentNs && now - g_lastPresentNs < 200'000'000) {
@@ -655,20 +807,94 @@ VKAPI_ATTR VkResult VKAPI_CALL hookQueuePresent(VkQueue queue, const VkPresentIn
     g_lastPresentNs = now;
 
     auto it = info->swapchainCount == 1 ? g_chains.find(info->pSwapchains[0]) : g_chains.end();
-    if (it == g_chains.end() || it->second.broken || !g_engine.ok) return d->QueuePresentKHR(queue, info);
+    if (it == g_chains.end() || it->second.broken || !g_engine.ok) return presentNow(*d, queue, info);
     Chain& c = it->second;
     if (!c.built && !build(*d, c, g_queues[queue].family)) {
         c.broken = true;
         report("could not allocate the frame generation images");
-        return d->QueuePresentKHR(queue, info);
+        return presentNow(*d, queue, info);
     }
-    VkSemaphore ready = generate(*d, c, queue, it->first, info, g_intervalNs);
-    if (!ready) return d->QueuePresentKHR(queue, info);
-    VkPresentInfoKHR p = *info;
-    p.waitSemaphoreCount = 1;
-    p.pWaitSemaphores = &ready;
-    return d->QueuePresentKHR(queue, &p);
+    if (!generate(*d, c, queue, it->first, info, g_intervalNs)) return presentNow(*d, queue, info);
+    // What happened to earlier presents, for DXVK to act on (an out of date surface, say).
+    const VkResult r = VkResult(g_presentResult.exchange(VK_SUCCESS));
+    if (info->pResults) info->pResults[0] = r;
+    return r;
 }
+
+/* The device behind a queue, copied out so that g_mu is not held across the call. */
+Device queueDevice(VkQueue q) {
+    std::lock_guard<std::recursive_mutex> l(g_mu);
+    Device* d = deviceOfQueue(q);
+    return d ? *d : g_devices.begin()->second;
+}
+
+Device device(VkDevice h) {
+    std::lock_guard<std::recursive_mutex> l(g_mu);
+    return *deviceOf(h);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL hookQueueSubmit(VkQueue q, uint32_t n, const VkSubmitInfo* si, VkFence f) {
+    const auto fn = queueDevice(q).QueueSubmit;
+    std::lock_guard<std::mutex> l(g_vk);
+    return fn(q, n, si, f);
+}
+
+#ifdef VK_VERSION_1_3
+VKAPI_ATTR VkResult VKAPI_CALL hookQueueSubmit2(VkQueue q, uint32_t n, const VkSubmitInfo2* si, VkFence f) {
+    const auto fn = queueDevice(q).QueueSubmit2;
+    std::lock_guard<std::mutex> l(g_vk);
+    return fn(q, n, si, f);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL hookQueueSubmit2KHR(VkQueue q, uint32_t n, const VkSubmitInfo2* si, VkFence f) {
+    const auto fn = queueDevice(q).QueueSubmit2KHR;
+    std::lock_guard<std::mutex> l(g_vk);
+    return fn(q, n, si, f);
+}
+#endif
+
+VKAPI_ATTR VkResult VKAPI_CALL hookQueueBindSparse(VkQueue q, uint32_t n, const VkBindSparseInfo* bi, VkFence f) {
+    const auto fn = queueDevice(q).QueueBindSparse;
+    std::lock_guard<std::mutex> l(g_vk);
+    return fn(q, n, bi, f);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL hookQueueWaitIdle(VkQueue q) {
+    const auto fn = queueDevice(q).QueueWaitIdle;
+    g_presenter.drain();
+    std::lock_guard<std::mutex> l(g_vk);
+    return fn(q);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL hookDeviceWaitIdle(VkDevice h) {
+    const auto fn = device(h).DeviceWaitIdle;
+    g_presenter.drain();
+    std::lock_guard<std::mutex> l(g_vk);
+    return fn(h);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL hookAcquireNextImage(VkDevice h, VkSwapchainKHR sc, uint64_t timeout,
+                                                    VkSemaphore semaphore, VkFence fence, uint32_t* index) {
+    const auto fn = device(h).AcquireNextImageKHR;
+    return pollAcquire(timeout, [&] { return fn(h, sc, 0, semaphore, fence, index); });
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL hookAcquireNextImage2(VkDevice h, const VkAcquireNextImageInfoKHR* info,
+                                                     uint32_t* index) {
+    const auto fn = device(h).AcquireNextImage2KHR;
+    VkAcquireNextImageInfoKHR now = *info;
+    now.timeout = 0;
+    return pollAcquire(info->timeout, [&] { return fn(h, &now, index); });
+}
+
+#ifdef VK_EXT_swapchain_maintenance1
+VKAPI_ATTR VkResult VKAPI_CALL hookReleaseSwapchainImages(VkDevice h, const VkReleaseSwapchainImagesInfoEXT* info) {
+    const auto fn = device(h).ReleaseSwapchainImagesEXT;
+    g_presenter.drain();
+    std::lock_guard<std::mutex> l(g_vk);
+    return fn(h, info);
+}
+#endif
 
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL hookGetDeviceProcAddr(VkDevice h, const char* name);
 
@@ -683,6 +909,19 @@ PFN_vkVoidFunction deviceHook(const char* name) {
     HOOK("vkCreateSwapchainKHR", hookCreateSwapchain);
     HOOK("vkDestroySwapchainKHR", hookDestroySwapchain);
     HOOK("vkQueuePresentKHR", hookQueuePresent);
+    HOOK("vkQueueSubmit", hookQueueSubmit);
+#ifdef VK_VERSION_1_3
+    HOOK("vkQueueSubmit2", hookQueueSubmit2);
+    HOOK("vkQueueSubmit2KHR", hookQueueSubmit2KHR);
+#endif
+    HOOK("vkQueueBindSparse", hookQueueBindSparse);
+    HOOK("vkQueueWaitIdle", hookQueueWaitIdle);
+    HOOK("vkDeviceWaitIdle", hookDeviceWaitIdle);
+    HOOK("vkAcquireNextImageKHR", hookAcquireNextImage);
+    HOOK("vkAcquireNextImage2KHR", hookAcquireNextImage2);
+#ifdef VK_EXT_swapchain_maintenance1
+    HOOK("vkReleaseSwapchainImagesEXT", hookReleaseSwapchainImages);
+#endif
     return nullptr;
 }
 
