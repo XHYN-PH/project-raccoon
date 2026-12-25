@@ -17,6 +17,13 @@ import android.util.TypedValue;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.EditText;
+import android.view.Gravity;
+import android.text.TextWatcher;
+import android.text.Editable;
+import android.graphics.drawable.InsetDrawable;
+import android.graphics.drawable.GradientDrawable;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
@@ -37,7 +44,7 @@ import java.util.Locale;
  * (Auto / Bundled Turnip / System / Custom .zip/.so), saves, presets, and launches the game.
  */
 public class Launcher extends Activity {
-    private static final int PICK_FOLDER = 1, PICK_PACK = 2, PICK_DRIVER = 3, EXPORT_LOG = 4;
+    private static final int PICK_FOLDER = 1, PICK_PACK = 2, PICK_DRIVER = 3, EXPORT_LOG = 4, PICK_LOSSLESS = 5;
     static final String PREFS = "re2recomp";
     static final String PREF_RES = "res_mode";     // 540 | 720 | 900 | 1080 | native
     static final String PREF_PRESET = "gfx_preset"; // low | balanced | high
@@ -46,6 +53,8 @@ public class Launcher extends Activity {
     static final String PREF_FPS_HUD = "fps_hud";
     static final String PREF_ADRENO_TURBO = "adreno_turbo";
     static final String PREF_PERF_LOG = "perf_log";
+    static final String PREF_TSO = "tso_mode";          // 3 accurate (default), 2 balanced, 1 fast
+    static final String PREF_PAUSE = "pause_stall";
     static final String PREF_CPU_CORES = "cpu_cores";         // auto | 6 | 4 | 8
     static final String PREF_SHADER_THREADS = "shader_threads"; // 2 | 4
     static final String PREF_ASPECT = "aspect_mode";          // full | 16_9 | 16_10 | 4_3
@@ -60,12 +69,47 @@ public class Launcher extends Activity {
     static final String PREF_MOUSE_SENS = "mouse_sens";       // float 0.5..2.0
     static final String PREF_TOUCH_OPACITY = "touch_opacity"; // float 0.3..1.0
     static final String PREF_TOUCH_SCALE = "touch_scale";     // float 0.8..1.3
+    static final String PREF_TOUCH_LAYOUT = "touch_layout_v2";
+    static final String PREF_PAD_STYLE = "pad_style";         // ps | xbox
+    static final String PREF_HUD_SIZE = "hud_size";           // s | m | l
+    static final String PREF_HUD_BG = "hud_bg";
+    /** Items of the performance monitor, in display order. */
+    static final String[] HUD_ITEMS = {"hud_fps", "hud_cpu", "hud_ram", "hud_batt", "hud_temp"};
+    private static final int[] HUD_ITEM_NAMES = {R.string.hud_fps, R.string.hud_cpu, R.string.hud_ram,
+            R.string.hud_batt, R.string.hud_temp};
+    private static final int[] ACCENT_NAMES = {R.string.color_violet, R.string.color_blue,
+            R.string.color_teal, R.string.color_red, R.string.color_orange};
+    private static final String STATE_TAB = "tab", STATE_SECTION = "section";
+
+    private Button padStyleBtn, padOpacityBtn, padScaleBtn, padResetBtn, hudSizeBtn, hudBgBtn, langBtn, gfxRow;
+    private final Button[] hudItemBtns = new Button[HUD_ITEMS.length];
+    private final Button[] accentBtns = new Button[5];
+    private Button fgDllBtn, fgModeBtn, fgPerfBtn, fgFlowBtn, fgStatusBtn, fgRow;
+    private TextView pageTitle, subTitle;
+    private LinearLayout subHeader;
+
+    @Override protected void attachBaseContext(android.content.Context base) {
+        super.attachBaseContext(Ui.localize(base));
+    }
+
+    @Override protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putInt(STATE_TAB, tab);
+        out.putInt(STATE_SECTION, sections.indexOf(openSection));
+    }
+
+    /** Colors and language only apply to freshly built screens. */
+    private void restyle(SharedPreferences.Editor change) {
+        if (importer != null) { status.setText(R.string.status_wait_import); return; }
+        change.commit();
+        recreate();
+    }
 
     private TextView status, helpView;
     private ProgressBar bar;
     private Button play, importBtn, packBtn, cancelBtn;
     private Button presetBtn, resBtn, fpsBtn, touchBtn, drvBtn, importDrvBtn, removeDrvBtn, clearJitBtn, copyLogBtn, exportLogBtn;
-    private Button hudBtn, turboBtn, perfLogBtn, cpuBtn, shaderBtn, aspectBtn, interlacedBtn, gpuProfBtn, frameQueueBtn, tbdrSafeBtn;
+    private Button tsoBtn, pauseBtn, hudBtn, turboBtn, perfLogBtn, cpuBtn, shaderBtn, aspectBtn, interlacedBtn, gpuProfBtn, frameQueueBtn, tbdrSafeBtn;
     private Button dxvkBtn, asyncBtn, vramBtn, rumbleBtn;
     private android.os.ParcelFileDescriptor packFd;
     private GameImporter importer;
@@ -215,7 +259,7 @@ public class Launcher extends Activity {
     }
 
     private void updateSettingButtons() {
-        SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
+        SharedPreferences p = Ui.prefs(this);
 
         String preset = p.getString(PREF_PRESET, defaultPreset());
         int pStr = R.string.preset_low;
@@ -249,11 +293,16 @@ public class Launcher extends Activity {
         hudBtn.setText(getString(R.string.setting_fps_hud, getString(hud ? R.string.opt_on : R.string.opt_off)));
         boolean turbo = p.getBoolean(PREF_ADRENO_TURBO, false);
         turboBtn.setText(getString(R.string.setting_turbo, getString(turbo ? R.string.opt_on : R.string.opt_off)));
+        int tso = p.getInt(PREF_TSO, 3);
+        tsoBtn.setText(getString(R.string.setting_tso, getString(tso == 1 ? R.string.tso_fast
+                : tso == 2 ? R.string.tso_balanced : R.string.tso_accurate)));
+        pauseBtn.setText(getString(R.string.setting_pause,
+                getString(p.getBoolean(PREF_PAUSE, false) ? R.string.opt_on : R.string.opt_off)));
         boolean perf = p.getBoolean(PREF_PERF_LOG, true);
         perfLogBtn.setText(getString(R.string.setting_perf_log, getString(perf ? R.string.opt_on : R.string.opt_off)));
 
         String cpus = p.getString(PREF_CPU_CORES, "auto");
-        cpuBtn.setText(getString(R.string.setting_cpu_cores, "auto".equals(cpus) ? "Auto" : cpus));
+        cpuBtn.setText(getString(R.string.setting_cpu_cores, "auto".equals(cpus) ? getString(R.string.opt_auto) : cpus));
         String sh = p.getString(PREF_SHADER_THREADS, "2");
         shaderBtn.setText(getString(R.string.setting_shader_threads, sh));
         String asp = p.getString(PREF_ASPECT, "full");
@@ -302,10 +351,66 @@ public class Launcher extends Activity {
         else if (rumble == 2) rStr = R.string.rumble_phone;
         else if (rumble == 0) rStr = R.string.rumble_off;
         rumbleBtn.setText(getString(R.string.setting_rumble, getString(rStr)));
+
+        String style = p.getString(PREF_PAD_STYLE, "ps");
+        padStyleBtn.setText(getString(R.string.setting_pad_style, "xbox".equals(style) ? "Xbox" : "PlayStation"));
+        padOpacityBtn.setText(getString(R.string.pad_opacity,
+                Math.round(p.getFloat(PREF_TOUCH_OPACITY, 0.75f) * 100f)));
+        padScaleBtn.setText(getString(R.string.pad_scale,
+                String.format(Locale.US, "%.2f\u00d7", p.getFloat(PREF_TOUCH_SCALE, 1.0f))));
+        for (int i = 0; i < HUD_ITEMS.length; i++) {
+            boolean on = p.getBoolean(HUD_ITEMS[i], true);
+            hudItemBtns[i].setText(getString(HUD_ITEM_NAMES[i]) + "\n" + getString(on ? R.string.opt_shown : R.string.opt_hidden));
+        }
+        String size = p.getString(PREF_HUD_SIZE, "m");
+        hudSizeBtn.setText(getString(R.string.setting_hud_size,
+                getString("s".equals(size) ? R.string.size_small : "l".equals(size) ? R.string.size_large : R.string.size_medium)));
+        hudBgBtn.setText(getString(R.string.setting_hud_bg,
+                getString(p.getBoolean(PREF_HUD_BG, true) ? R.string.opt_on : R.string.opt_off)));
+        String lang = p.getString(Ui.PREF_LANG, "system");
+        String langName = "ar".equals(lang) ? "\u0627\u0644\u0639\u0631\u0628\u064a\u0629"
+                : "en".equals(lang) ? "English" : "de".equals(lang) ? "Deutsch" : getString(R.string.lang_system);
+        langBtn.setText(getString(R.string.setting_language, langName));
+        int accent = Ui.accentIndex(this);
+        for (int i = 0; i < accentBtns.length; i++) {
+            int[] c = Ui.ACCENTS[i];
+            GradientDrawable dot = Ui.round(this, Color.rgb(c[0], c[1], c[2]), 14);
+            dot.setSize(dp(28), dp(28));
+            accentBtns[i].setText((i == accent ? "\u2713  " : "") + getString(ACCENT_NAMES[i]));
+            accentBtns[i].setCompoundDrawablesRelativeWithIntrinsicBounds(dot, null, null, null);
+        }
+        if (gfxRow != null) {
+            gfxRow.setText(getString(R.string.cat_display) + "\n" + getString(pStr) + " \u00b7 "
+                    + getString(resStr) + " \u00b7 " + getString(fpsStr));
+            Ui.twoLines(gfxRow);
+        }
+
+        boolean haveDll = FrameGen.dll(this).isFile();
+        int mult = haveDll ? p.getInt(FrameGen.PREF_MULT, 0) : 0;
+        String multName = mult == 0 ? getString(R.string.opt_off) : "\u00d7" + mult;
+        fgDllBtn.setText("Lossless.dll\n" + getString(haveDll ? R.string.fg_dll_ready : R.string.fg_dll_pick));
+        fgModeBtn.setText(getString(R.string.setting_fg_mode, multName));
+        fgPerfBtn.setText(getString(R.string.setting_fg_perf,
+                getString(p.getBoolean(FrameGen.PREF_PERF, true) ? R.string.opt_on : R.string.opt_off)));
+        fgFlowBtn.setText(getString(R.string.setting_fg_flow, p.getInt(FrameGen.PREF_FLOW, 50)));
+        String last = FrameGen.lastStatus(this);
+        fgStatusBtn.setText(getString(R.string.fg_status) + "\n" + (last.isEmpty() ? getString(R.string.fg_status_none) : last));
+        if (fgRow != null) {
+            fgRow.setText(getString(R.string.cat_fg) + "\n" + multName);
+            Ui.twoLines(fgRow);
+        }
+
+        for (Button b : new Button[] { fgDllBtn, fgModeBtn, fgPerfBtn, fgFlowBtn, fgStatusBtn, padStyleBtn, padOpacityBtn, padScaleBtn, hudSizeBtn, hudBgBtn, langBtn,
+                hudItemBtns[0], hudItemBtns[1], hudItemBtns[2], hudItemBtns[3], hudItemBtns[4],
+                presetBtn, resBtn, fpsBtn, touchBtn, drvBtn, tsoBtn, pauseBtn, hudBtn, turboBtn, perfLogBtn,
+                cpuBtn, shaderBtn, aspectBtn, interlacedBtn, gpuProfBtn, frameQueueBtn, tbdrSafeBtn,
+                dxvkBtn, asyncBtn, vramBtn, rumbleBtn }) {
+            Ui.twoLines(b);
+        }
     }
 
     private void cycleDriver() {
-        SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
+        SharedPreferences p = Ui.prefs(this);
         List<String> modes = new ArrayList<>();
         modes.add("auto");
         modes.add("turnip");
@@ -349,7 +454,7 @@ public class Launcher extends Activity {
     }
 
     private void appendDiagnosticHeader(StringBuilder sb) {
-        SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
+        SharedPreferences p = Ui.prefs(this);
         sb.append("=== Resident Evil 2 (Project Raccoon) Diagnostic Header ===\n");
         boolean hasAot = Re2Activity.hasBundledAot(this);
         sb.append("App: v").append(BuildConfig.VERSION_NAME)
@@ -378,6 +483,8 @@ public class Launcher extends Activity {
           .append(" hud=").append(p.getBoolean(PREF_FPS_HUD, false))
           .append(" turbo=").append(p.getBoolean(PREF_ADRENO_TURBO, false))
           .append(" perf=").append(p.getBoolean(PREF_PERF_LOG, true))
+          .append(" tso=").append(p.getInt(PREF_TSO, 3))
+          .append(" pause=").append(p.getBoolean(PREF_PAUSE, false))
           .append(" cpu=").append(p.getString(PREF_CPU_CORES, "auto"))
           .append(" shaders=").append(p.getString(PREF_SHADER_THREADS, "2")).append('\n');
         VulkanDriverManager.CustomDriver cd = VulkanDriverManager.findSelected(this, p);
@@ -523,6 +630,327 @@ public class Launcher extends Activity {
         }
     }
 
+    /* ---- Screen layout ------------------------------------------------- */
+
+    private static final int TAB_GAMES = 0, TAB_FILES = 1, TAB_SETTINGS = 2;
+
+    private static final class Section {
+        LinearLayout box, card;
+        TextView header;
+        Button entry;
+        int name;
+    }
+
+    private final List<Section> sections = new ArrayList<>();
+    private final View[] pages = new View[3];
+    private final Button[] navs = new Button[3];
+    private Button modsNav;
+    private LinearLayout categoryCard;
+    private EditText search;
+    private TextView heroState;
+    private Section openSection;
+    private int tab = TAB_GAMES;
+
+    private LinearLayout vbox() {
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.VERTICAL);
+        return l;
+    }
+
+    private LinearLayout card() {
+        LinearLayout l = vbox();
+        l.setBackground(Ui.round(this, Ui.CARD, 24));
+        GradientDrawable line = Ui.round(this, Ui.LINE, 0);
+        line.setSize(1, Math.max(1, dp(1)));
+        l.setDividerDrawable(new InsetDrawable(line, dp(16), 0, dp(16), 0));
+        l.setShowDividers(LinearLayout.SHOW_DIVIDER_MIDDLE);
+        return l;
+    }
+
+    private LinearLayout.LayoutParams full(int topDp) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(topDp);
+        return lp;
+    }
+
+    private ScrollView page(LinearLayout col, int heading) {
+        col.setPadding(dp(18), dp(20), dp(18), dp(16));
+        TextView t = Ui.text(this, 30, Ui.TEXT);
+        t.setText(heading);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        col.addView(t, 0, full(0));
+        if (heading == R.string.nav_settings) pageTitle = t;
+        ScrollView sv = new ScrollView(this);
+        sv.addView(col);
+        return sv;
+    }
+
+    private Section section(int name, int summary, int icon, Button... rows) {
+        Section s = new Section();
+        s.name = name;
+        s.box = vbox();
+        s.header = Ui.text(this, 14, Ui.ACCENT);
+        s.header.setText(name);
+        s.header.setPadding(dp(8), 0, dp(8), dp(8));
+        s.card = card();
+        for (Button b : rows) {
+            if (b != null) s.card.addView(Ui.row(b, icon), full(0));
+        }
+        s.box.addView(s.header);
+        s.box.addView(s.card, full(0));
+        s.entry = new Button(this);
+        s.entry.setText(getString(name) + "\n" + getString(summary));
+        Ui.row(s.entry, icon);
+        Ui.twoLines(s.entry);
+        s.entry.setOnClickListener(v -> { openSection = s; showSettings(); });
+        categoryCard.addView(s.entry, full(0));
+        sections.add(s);
+        return s;
+    }
+
+    private ScrollView buildGames() {
+        LinearLayout col = vbox();
+        ScrollView sv = page(col, R.string.nav_games);
+
+        LinearLayout hero = vbox();
+        hero.setGravity(Gravity.BOTTOM);
+        GradientDrawable art = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[] { Ui.ACCENT, Ui.TILE, Color.rgb(8, 8, 12) });
+        art.setCornerRadius(dp(30));
+        hero.setBackground(art);
+        hero.setPadding(dp(22), dp(22), dp(22), dp(20));
+        hero.setMinimumHeight(dp(230));
+        heroState = Ui.text(this, 14, Ui.MUTED);
+        TextView name = Ui.text(this, 26, Ui.TEXT);
+        name.setText(R.string.app_name);
+        name.setTypeface(Typeface.DEFAULT_BOLD);
+        hero.addView(heroState);
+        name.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
+        heroState.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
+        hero.addView(name);
+        Ui.pill(play, Ui.ACCENT, Ui.BG);
+        play.setText("\u25B6  " + getString(R.string.btn_play));
+        play.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(60));
+        lp.gravity = Gravity.END;
+        lp.topMargin = dp(12);
+        hero.addView(play, lp);
+        col.addView(hero, full(16));
+
+        LinearLayout quick = card();
+        gfxRow = new Button(this);
+        gfxRow.setOnClickListener(v -> openCategory(R.string.cat_display));
+        quick.addView(Ui.row(gfxRow, R.drawable.ic_display), full(0));
+        fgRow = new Button(this);
+        fgRow.setOnClickListener(v -> openCategory(R.string.cat_fg));
+        quick.addView(Ui.row(fgRow, R.drawable.ic_frames), full(0));
+        Button mods = new Button(this);
+        mods.setText(getString(R.string.btn_mods) + "\n" + getString(R.string.games_mods_sum));
+        mods.setOnClickListener(v -> startActivity(new Intent(this, ModsActivity.class)));
+        quick.addView(Ui.row(mods, R.drawable.ic_mods), full(0));
+        Ui.twoLines(mods);
+        col.addView(quick, full(14));
+        return sv;
+    }
+
+    private ScrollView buildFiles() {
+        LinearLayout col = vbox();
+        ScrollView sv = page(col, R.string.nav_files);
+        LinearLayout card = card();
+        card.addView(Ui.row(importBtn, R.drawable.ic_folder), full(0));
+        card.addView(Ui.row(packBtn, R.drawable.ic_download), full(0));
+        col.addView(card, full(16));
+        helpView.setPadding(dp(8), dp(16), dp(8), 0);
+        col.addView(helpView);
+        return sv;
+    }
+
+    private ScrollView buildSettings() {
+        LinearLayout col = vbox();
+        ScrollView sv = page(col, R.string.nav_settings);
+
+        search = new EditText(this);
+        search.setHint(R.string.search_settings);
+        search.setSingleLine(true);
+        search.setTextColor(Ui.TEXT);
+        search.setHintTextColor(Ui.MUTED);
+        search.setBackground(Ui.round(this, Ui.CARD, 28));
+        search.setPadding(dp(18), 0, dp(18), 0);
+        search.setCompoundDrawablePadding(dp(12));
+        search.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_search, 0, 0, 0);
+        search.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence c, int a, int b, int d) { }
+            @Override public void onTextChanged(CharSequence c, int a, int b, int d) { }
+            @Override public void afterTextChanged(Editable e) { showSettings(); }
+        });
+        LinearLayout.LayoutParams sp = full(16);
+        sp.height = dp(56);
+        col.addView(search, sp);
+
+        subTitle = new TextView(this);
+        subHeader = Ui.backHeader(this, subTitle, v -> { openSection = null; showSettings(); });
+        col.addView(subHeader, 0, full(0));
+
+        categoryCard = card();
+        col.addView(categoryCard, full(14));
+
+        section(R.string.cat_display, R.string.cat_display_sum, R.drawable.ic_display,
+                presetBtn, resBtn, fpsBtn, aspectBtn, interlacedBtn);
+        section(R.string.cat_hud, R.string.cat_hud_sum, R.drawable.ic_speed,
+                hudBtn, hudItemBtns[0], hudItemBtns[1], hudItemBtns[2], hudItemBtns[3], hudItemBtns[4],
+                hudSizeBtn, hudBgBtn);
+        section(R.string.cat_controls, R.string.cat_controls_sum, R.drawable.ic_gamepad,
+                touchBtn, padStyleBtn, padOpacityBtn, padScaleBtn, rumbleBtn, padResetBtn);
+        section(R.string.cat_fg, R.string.cat_fg_sum, R.drawable.ic_frames,
+                fgDllBtn, fgModeBtn, fgPerfBtn, fgFlowBtn, fgStatusBtn);
+        section(R.string.cat_drivers, R.string.cat_drivers_sum, R.drawable.ic_chip,
+                drvBtn, importDrvBtn, removeDrvBtn, dxvkBtn, asyncBtn);
+        section(R.string.cat_perf, R.string.cat_perf_sum, R.drawable.ic_speed,
+                tsoBtn, pauseBtn, turboBtn, cpuBtn, shaderBtn, vramBtn, frameQueueBtn, tbdrSafeBtn);
+        Button[] look = new Button[accentBtns.length + 1];
+        look[0] = langBtn;
+        System.arraycopy(accentBtns, 0, look, 1, accentBtns.length);
+        section(R.string.cat_look, R.string.cat_look_sum, R.drawable.ic_palette, look);
+        section(R.string.cat_logs, R.string.cat_logs_sum, R.drawable.ic_logs,
+                perfLogBtn, gpuProfBtn, clearJitBtn, copyLogBtn, exportLogBtn);
+
+        Button about = new Button(this);
+        about.setText("Modified and Enhanced by XHYN_PH\n" + getString(
+                (!BuildConfig.LAZY_JIT || Re2Activity.hasBundledAot(this)) ? R.string.subtitle_aot : R.string.subtitle_lazy,
+                BuildConfig.VERSION_NAME));
+        about.setOnClickListener(v -> {
+            try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://youtube.com/@xhyn_ph"))); }
+            catch (Throwable ignored) { }
+        });
+        section(R.string.cat_about, R.string.cat_about_sum, R.drawable.ic_info, about);
+        Ui.twoLines(about);
+
+        for (Section s : sections) col.addView(s.box, full(14));
+        return sv;
+    }
+
+    private void buildScreens() {
+        LinearLayout root = vbox();
+        root.setBackgroundColor(Ui.BG);
+        root.setFitsSystemWindows(true);
+
+        pages[TAB_GAMES] = buildGames();
+        pages[TAB_FILES] = buildFiles();
+        pages[TAB_SETTINGS] = buildSettings();
+        FrameLayout content = new FrameLayout(this);
+        for (View v : pages) content.addView(v);
+        root.addView(content, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        LinearLayout strip = vbox();
+        strip.setPadding(dp(22), dp(2), dp(22), dp(2));
+        strip.addView(status);
+        strip.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(10)));
+        Ui.pill(cancelBtn, Ui.TILE, Ui.TEXT);
+        strip.addView(cancelBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44)));
+        root.addView(strip);
+
+        LinearLayout nav = new LinearLayout(this);
+        nav.setBackground(Ui.round(this, Ui.CARD, 34));
+        nav.setPadding(dp(6), dp(6), dp(6), dp(6));
+        navs[TAB_GAMES] = new Button(this);
+        navs[TAB_FILES] = new Button(this);
+        navs[TAB_SETTINGS] = new Button(this);
+        navItem(nav, navs[TAB_GAMES], R.string.nav_games, R.drawable.ic_games);
+        navItem(nav, modsNav, R.string.btn_mods, R.drawable.ic_mods);
+        navItem(nav, navs[TAB_FILES], R.string.nav_files, R.drawable.ic_download);
+        navItem(nav, navs[TAB_SETTINGS], R.string.nav_settings, R.drawable.ic_settings);
+        for (int i = 0; i < navs.length; i++) {
+            final int target = i;
+            navs[i].setOnClickListener(v -> {
+                if (target == TAB_SETTINGS && tab == TAB_SETTINGS) openSection = null;
+                showTab(target);
+            });
+        }
+        LinearLayout.LayoutParams np = full(4);
+        np.setMargins(dp(14), dp(4), dp(14), dp(10));
+        root.addView(nav, np);
+
+        setContentView(root);
+        showSettings();
+        showTab(tab);
+    }
+
+    private void navItem(LinearLayout nav, Button b, int label, int icon) {
+        Ui.flat(b);
+        b.setText(label);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        b.setTextColor(Ui.MUTED);
+        b.setPadding(0, dp(8), 0, dp(4));
+        b.setBackground(Ui.pressable(this, Color.TRANSPARENT, 28));
+        b.setCompoundDrawablesRelativeWithIntrinsicBounds(null, Ui.icon(this, icon), null, null);
+        nav.addView(b, new LinearLayout.LayoutParams(0, dp(62), 1f));
+    }
+
+    private void showTab(int target) {
+        tab = target;
+        for (int i = 0; i < pages.length; i++) {
+            boolean on = i == tab;
+            pages[i].setVisibility(on ? View.VISIBLE : View.GONE);
+            navs[i].setTextColor(on ? Ui.TEXT : Ui.MUTED);
+            navs[i].setBackground(Ui.pressable(this, on ? Ui.TILE : Color.TRANSPARENT, 28));
+        }
+        if (tab == TAB_SETTINGS) showSettings();
+    }
+
+    /** Category list, one open category, or search results across all categories. */
+    private void showSettings() {
+        if (categoryCard == null) return;
+        String q = search.getText().toString().trim().toLowerCase(Locale.getDefault());
+        boolean searching = !q.isEmpty();
+        categoryCard.setVisibility(!searching && openSection == null ? View.VISIBLE : View.GONE);
+        boolean inside = !searching && openSection != null;
+        subHeader.setVisibility(inside ? View.VISIBLE : View.GONE);
+        if (inside) subTitle.setText(openSection.name);
+        pageTitle.setVisibility(inside ? View.GONE : View.VISIBLE);
+        search.setVisibility(inside ? View.GONE : View.VISIBLE);
+        updateSettingButtons(); /* restores conditional rows before filtering */
+        for (Section s : sections) s.header.setVisibility(searching ? View.VISIBLE : View.GONE);
+        for (Section s : sections) {
+            boolean header = searching && s.header.getText().toString().toLowerCase(Locale.getDefault()).contains(q);
+            boolean any = false;
+            for (int i = 0; i < s.card.getChildCount(); i++) {
+                Button b = (Button) s.card.getChildAt(i);
+                boolean available = b != removeDrvBtn
+                        || VulkanDriverManager.findSelected(this, Ui.prefs(this)) != null;
+                boolean match = !searching || header
+                        || b.getText().toString().toLowerCase(Locale.getDefault()).contains(q);
+                b.setVisibility(available && match ? View.VISIBLE : View.GONE);
+                any |= available && match;
+            }
+            s.box.setVisibility(searching ? (any ? View.VISIBLE : View.GONE)
+                    : (s == openSection ? View.VISIBLE : View.GONE));
+        }
+    }
+
+    /** Jumps from another tab straight into one settings category. */
+    private void openCategory(int name) {
+        for (Section s : sections) if (s.name == name) openSection = s;
+        search.setText("");
+        showTab(TAB_SETTINGS);
+    }
+
+    @SuppressWarnings("deprecation")
+    @Override public void onBackPressed() {
+        if (tab == TAB_SETTINGS && search.getText().length() > 0) { search.setText(""); return; }
+        if (tab == TAB_SETTINGS && openSection != null) { openSection = null; showSettings(); return; }
+        if (tab != TAB_GAMES) { showTab(TAB_GAMES); return; }
+        super.onBackPressed();
+    }
+
+    static final String EXTRA_OPEN_MODS = "open_mods";
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (intent.getBooleanExtra(EXTRA_OPEN_MODS, false))
+            startActivity(new Intent(this, ModsActivity.class));
+    }
+
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         if (!isTaskRoot() && Intent.ACTION_MAIN.equals(getIntent().getAction())
@@ -530,56 +958,20 @@ public class Launcher extends Activity {
             finish();
             return;
         }
+        /* The game asked for the mod manager but this launcher had been destroyed meanwhile. */
+        if (b == null && getIntent().getBooleanExtra(EXTRA_OPEN_MODS, false))
+            startActivity(new Intent(this, ModsActivity.class));
+        Ui.loadAccent(this);
         for (File d : allImportDirs(this)) d.mkdirs();
         userDir(this).mkdirs();
         saveDir(this);
 
-        LinearLayout col = new LinearLayout(this);
-        col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(dp(28), dp(22), dp(28), dp(22));
-        col.setBackgroundColor(Color.rgb(18, 14, 16));
-
-        TextView title = new TextView(this);
-        title.setText(R.string.app_name);
-        title.setTextColor(Color.rgb(218, 56, 58));
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 32);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        col.addView(title);
-
-        TextView credit = new TextView(this);
-        credit.setText("Modified and Enhanced by XHYN_PH");
-        credit.setTextColor(Color.rgb(236, 132, 134));
-        credit.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        credit.setPaintFlags(credit.getPaintFlags() | android.graphics.Paint.UNDERLINE_TEXT_FLAG);
-        credit.setPadding(0, dp(2), 0, dp(4));
-        credit.setOnClickListener(v -> {
-            try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://youtube.com/@xhyn_ph"))); }
-            catch (Throwable ignored) { }
-        });
-        col.addView(credit);
-
-        TextView sub = new TextView(this);
-        sub.setText(getString((!BuildConfig.LAZY_JIT || Re2Activity.hasBundledAot(this)) ? R.string.subtitle_aot : R.string.subtitle_lazy, BuildConfig.VERSION_NAME));
-        sub.setTextColor(Color.rgb(182, 174, 170));
-        sub.setPadding(0, 0, 0, dp(14));
-        col.addView(sub);
-
-        status = new TextView(this);
-        status.setTextColor(Color.rgb(236, 232, 228));
-        status.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        status.setPadding(0, 0, 0, dp(8));
-        col.addView(status);
-
+        status = Ui.text(this, 13, Ui.MUTED);
+        status.setMaxLines(3);
         bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         bar.setMax(1000);
         bar.setVisibility(View.GONE);
-        col.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(14)));
 
-        LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
-
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setPadding(0, dp(8), 0, 0);
         play = new Button(this);
         play.setText(R.string.btn_play);
         play.setOnClickListener(v -> startGame());
@@ -593,18 +985,10 @@ public class Launcher extends Activity {
         cancelBtn.setText(R.string.btn_cancel);
         cancelBtn.setVisibility(View.GONE);
         cancelBtn.setOnClickListener(v -> { if (importer != null) importer.cancel(); });
-        row.addView(play, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.8f));
-        row.addView(importBtn, wp);
-        row.addView(packBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.2f));
-        row.addView(cancelBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        col.addView(row);
 
-        LinearLayout settingsRow1 = new LinearLayout(this);
-        settingsRow1.setOrientation(LinearLayout.HORIZONTAL);
-        settingsRow1.setPadding(0, dp(8), 0, 0);
         presetBtn = new Button(this);
         presetBtn.setOnClickListener(v -> {
-            SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
+            SharedPreferences p = Ui.prefs(this);
             String cur = p.getString(PREF_PRESET, defaultPreset());
             String next = "low".equals(cur) ? "balanced" : "balanced".equals(cur) ? "high" : "low";
             p.edit().putString(PREF_PRESET, next).apply();
@@ -612,7 +996,7 @@ public class Launcher extends Activity {
         });
         resBtn = new Button(this);
         resBtn.setOnClickListener(v -> {
-            SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
+            SharedPreferences p = Ui.prefs(this);
             String cur = p.getString(PREF_RES, defaultRes());
             String next = "720".equals(cur) ? "900" : "900".equals(cur) ? "1080" : "1080".equals(cur) ? "native" : "native".equals(cur) ? "540" : "720";
             p.edit().putString(PREF_RES, next).apply();
@@ -620,20 +1004,13 @@ public class Launcher extends Activity {
         });
         fpsBtn = new Button(this);
         fpsBtn.setOnClickListener(v -> {
-            SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
+            SharedPreferences p = Ui.prefs(this);
             int cur = p.getInt(PREF_FPS, defaultFps());
             int next = (cur == 60) ? 48 : (cur == 48) ? 30 : 60;
             p.edit().putInt(PREF_FPS, next).apply();
             updateSettingButtons();
         });
-        settingsRow1.addView(presetBtn, wp);
-        settingsRow1.addView(resBtn, wp);
-        settingsRow1.addView(fpsBtn, wp);
-        col.addView(settingsRow1);
 
-        LinearLayout settingsRow2 = new LinearLayout(this);
-        settingsRow2.setOrientation(LinearLayout.HORIZONTAL);
-        settingsRow2.setPadding(0, dp(6), 0, 0);
         drvBtn = new Button(this);
         drvBtn.setOnClickListener(v -> cycleDriver());
         importDrvBtn = new Button(this);
@@ -642,7 +1019,7 @@ public class Launcher extends Activity {
         removeDrvBtn = new Button(this);
         removeDrvBtn.setText(R.string.btn_remove_driver);
         removeDrvBtn.setOnClickListener(v -> {
-            SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
+            SharedPreferences p = Ui.prefs(this);
             VulkanDriverManager.CustomDriver cd = VulkanDriverManager.findSelected(this, p);
             if (cd != null) {
                 VulkanDriverManager.remove(this, cd.id);
@@ -653,50 +1030,48 @@ public class Launcher extends Activity {
         });
         touchBtn = new Button(this);
         touchBtn.setOnClickListener(v -> {
-            SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
+            SharedPreferences p = Ui.prefs(this);
             String cur = p.getString(PREF_TOUCH, "auto");
             String next = "auto".equals(cur) ? "on" : "on".equals(cur) ? "off" : "auto";
             p.edit().putString(PREF_TOUCH, next).apply();
             updateSettingButtons();
         });
-        settingsRow2.addView(drvBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.3f));
-        settingsRow2.addView(importDrvBtn, wp);
-        settingsRow2.addView(removeDrvBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        settingsRow2.addView(touchBtn, wp);
-        col.addView(settingsRow2);
 
-        LinearLayout settingsRow3 = new LinearLayout(this);
-        settingsRow3.setOrientation(LinearLayout.HORIZONTAL);
-        settingsRow3.setPadding(0, dp(6), 0, 0);
         hudBtn = new Button(this);
         hudBtn.setOnClickListener(v -> {
-            SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
+            SharedPreferences p = Ui.prefs(this);
             p.edit().putBoolean(PREF_FPS_HUD, !p.getBoolean(PREF_FPS_HUD, false)).apply();
             updateSettingButtons();
         });
         turboBtn = new Button(this);
         turboBtn.setOnClickListener(v -> {
-            SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
+            SharedPreferences p = Ui.prefs(this);
             p.edit().putBoolean(PREF_ADRENO_TURBO, !p.getBoolean(PREF_ADRENO_TURBO, false)).apply();
+            updateSettingButtons();
+        });
+        tsoBtn = new Button(this);
+        tsoBtn.setOnClickListener(v -> {
+            SharedPreferences p = Ui.prefs(this);
+            int tso = p.getInt(PREF_TSO, 3);
+            p.edit().putInt(PREF_TSO, tso <= 1 ? 3 : tso - 1).apply();
+            updateSettingButtons();
+        });
+        pauseBtn = new Button(this);
+        pauseBtn.setOnClickListener(v -> {
+            SharedPreferences p = Ui.prefs(this);
+            p.edit().putBoolean(PREF_PAUSE, !p.getBoolean(PREF_PAUSE, false)).apply();
             updateSettingButtons();
         });
         perfLogBtn = new Button(this);
         perfLogBtn.setOnClickListener(v -> {
-            SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
+            SharedPreferences p = Ui.prefs(this);
             p.edit().putBoolean(PREF_PERF_LOG, !p.getBoolean(PREF_PERF_LOG, true)).apply();
             updateSettingButtons();
         });
-        settingsRow3.addView(hudBtn, wp);
-        settingsRow3.addView(turboBtn, wp);
-        settingsRow3.addView(perfLogBtn, wp);
-        col.addView(settingsRow3);
 
-        LinearLayout settingsRow4 = new LinearLayout(this);
-        settingsRow4.setOrientation(LinearLayout.HORIZONTAL);
-        settingsRow4.setPadding(0, dp(6), 0, 0);
         cpuBtn = new Button(this);
         cpuBtn.setOnClickListener(v -> {
-            SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
+            SharedPreferences p = Ui.prefs(this);
             String cur = p.getString(PREF_CPU_CORES, "auto");
             String next = "auto".equals(cur) ? "6" : "6".equals(cur) ? "4" : "4".equals(cur) ? "8" : "auto";
             p.edit().putString(PREF_CPU_CORES, next).apply();
@@ -704,7 +1079,7 @@ public class Launcher extends Activity {
         });
         shaderBtn = new Button(this);
         shaderBtn.setOnClickListener(v -> {
-            SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
+            SharedPreferences p = Ui.prefs(this);
             String cur = p.getString(PREF_SHADER_THREADS, "2");
             String next = "2".equals(cur) ? "4" : "2";
             p.edit().putString(PREF_SHADER_THREADS, next).apply();
@@ -712,23 +1087,16 @@ public class Launcher extends Activity {
         });
         aspectBtn = new Button(this);
         aspectBtn.setOnClickListener(v -> {
-            SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
+            SharedPreferences p = Ui.prefs(this);
             String cur = p.getString(PREF_ASPECT, "full");
             String next = "full".equals(cur) ? "16_9" : "16_9".equals(cur) ? "16_10" : "16_10".equals(cur) ? "4_3" : "full";
             p.edit().putString(PREF_ASPECT, next).apply();
             updateSettingButtons();
         });
-        settingsRow4.addView(cpuBtn, wp);
-        settingsRow4.addView(shaderBtn, wp);
-        settingsRow4.addView(aspectBtn, wp);
-        col.addView(settingsRow4);
 
-        LinearLayout settingsRow5 = new LinearLayout(this);
-        settingsRow5.setOrientation(LinearLayout.HORIZONTAL);
-        settingsRow5.setPadding(0, dp(6), 0, 0);
         interlacedBtn = new Button(this);
         interlacedBtn.setOnClickListener(v -> {
-            SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
+            SharedPreferences p = Ui.prefs(this);
             String cur = p.getString(PREF_INTERLACED, "auto");
             String next = "auto".equals(cur) ? "on" : "on".equals(cur) ? "off" : "auto";
             p.edit().putString(PREF_INTERLACED, next).apply();
@@ -736,20 +1104,14 @@ public class Launcher extends Activity {
         });
         gpuProfBtn = new Button(this);
         gpuProfBtn.setOnClickListener(v -> {
-            SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
+            SharedPreferences p = Ui.prefs(this);
             p.edit().putBoolean(PREF_GPU_PROF, !p.getBoolean(PREF_GPU_PROF, false)).apply();
             updateSettingButtons();
         });
-        settingsRow5.addView(interlacedBtn, wp);
-        settingsRow5.addView(gpuProfBtn, wp);
-        col.addView(settingsRow5);
 
-        LinearLayout settingsRow6 = new LinearLayout(this);
-        settingsRow6.setOrientation(LinearLayout.HORIZONTAL);
-        settingsRow6.setPadding(0, dp(6), 0, 0);
         frameQueueBtn = new Button(this);
         frameQueueBtn.setOnClickListener(v -> {
-            SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
+            SharedPreferences p = Ui.prefs(this);
             int cur = p.getInt(PREF_FRAME_QUEUE, 1);
             int next = (cur == 1) ? 2 : (cur == 2) ? 3 : 1;
             p.edit().putInt(PREF_FRAME_QUEUE, next).apply();
@@ -757,20 +1119,14 @@ public class Launcher extends Activity {
         });
         tbdrSafeBtn = new Button(this);
         tbdrSafeBtn.setOnClickListener(v -> {
-            SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
+            SharedPreferences p = Ui.prefs(this);
             p.edit().putBoolean(PREF_TBDR_SAFE, !p.getBoolean(PREF_TBDR_SAFE, false)).apply();
             updateSettingButtons();
         });
-        settingsRow6.addView(frameQueueBtn, wp);
-        settingsRow6.addView(tbdrSafeBtn, wp);
-        col.addView(settingsRow6);
 
-        LinearLayout settingsRow7 = new LinearLayout(this);
-        settingsRow7.setOrientation(LinearLayout.HORIZONTAL);
-        settingsRow7.setPadding(0, dp(6), 0, 0);
         dxvkBtn = new Button(this);
         dxvkBtn.setOnClickListener(v -> {
-            SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
+            SharedPreferences p = Ui.prefs(this);
             String cur = p.getString(PREF_DXVK_VER, "1.9.2");
             String next = "2.6.9".equals(cur) ? "1.9.2" : "2.6.9";
             p.edit().putString(PREF_DXVK_VER, next).apply();
@@ -778,7 +1134,7 @@ public class Launcher extends Activity {
         });
         asyncBtn = new Button(this);
         asyncBtn.setOnClickListener(v -> {
-            SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
+            SharedPreferences p = Ui.prefs(this);
             String cur = p.getString(PREF_DXVK_ASYNC, "gpl_async");
             String next = "gpl_async".equals(cur) ? "async" : "async".equals(cur) ? "off" : "gpl_async";
             p.edit().putString(PREF_DXVK_ASYNC, next).apply();
@@ -786,7 +1142,7 @@ public class Launcher extends Activity {
         });
         vramBtn = new Button(this);
         vramBtn.setOnClickListener(v -> {
-            SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
+            SharedPreferences p = Ui.prefs(this);
             String cur = p.getString(PREF_VRAM_MB, "auto");
             String next = "auto".equals(cur) ? "2048" : "2048".equals(cur) ? "3072"
                     : "3072".equals(cur) ? "4096" : "4096".equals(cur) ? "6144" : "auto";
@@ -795,22 +1151,107 @@ public class Launcher extends Activity {
         });
         rumbleBtn = new Button(this);
         rumbleBtn.setOnClickListener(v -> {
-            SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
+            SharedPreferences p = Ui.prefs(this);
             int cur = p.getInt(PREF_RUMBLE, 3);
             int next = (cur == 3) ? 1 : (cur == 1) ? 2 : (cur == 2) ? 0 : 3;
             p.edit().putInt(PREF_RUMBLE, next).apply();
             updateSettingButtons();
         });
-        settingsRow7.addView(dxvkBtn, wp);
-        settingsRow7.addView(asyncBtn, wp);
-        settingsRow7.addView(vramBtn, wp);
-        settingsRow7.addView(rumbleBtn, wp);
-        col.addView(settingsRow7);
-        updateSettingButtons();
-
-        LinearLayout toolsRow = new LinearLayout(this);
-        toolsRow.setOrientation(LinearLayout.HORIZONTAL);
-        toolsRow.setPadding(0, dp(6), 0, 0);
+        padStyleBtn = new Button(this);
+        padStyleBtn.setOnClickListener(v -> {
+            SharedPreferences p = Ui.prefs(this);
+            p.edit().putString(PREF_PAD_STYLE, "ps".equals(p.getString(PREF_PAD_STYLE, "ps")) ? "xbox" : "ps").apply();
+            updateSettingButtons();
+        });
+        padOpacityBtn = new Button(this);
+        padOpacityBtn.setOnClickListener(v -> {
+            SharedPreferences p = Ui.prefs(this);
+            float o = p.getFloat(PREF_TOUCH_OPACITY, 0.75f);
+            p.edit().putFloat(PREF_TOUCH_OPACITY, o >= 0.99f ? 0.3f : Math.min(1f, o + 0.15f)).apply();
+            updateSettingButtons();
+        });
+        padScaleBtn = new Button(this);
+        padScaleBtn.setOnClickListener(v -> {
+            SharedPreferences p = Ui.prefs(this);
+            float z = p.getFloat(PREF_TOUCH_SCALE, 1.0f);
+            p.edit().putFloat(PREF_TOUCH_SCALE, z >= 1.29f ? 0.8f : Math.min(1.3f, z + 0.1f)).apply();
+            updateSettingButtons();
+        });
+        padResetBtn = new Button(this);
+        padResetBtn.setText(R.string.pad_reset_layout);
+        padResetBtn.setOnClickListener(v -> {
+            Ui.prefs(this).edit().remove(PREF_TOUCH_LAYOUT).remove(PREF_TOUCH_SCALE)
+                    .remove(PREF_TOUCH_OPACITY).apply();
+            updateSettingButtons();
+            status.setText(R.string.pad_reset_done);
+        });
+        for (int i = 0; i < HUD_ITEMS.length; i++) {
+            final String key = HUD_ITEMS[i];
+            hudItemBtns[i] = new Button(this);
+            hudItemBtns[i].setOnClickListener(v -> {
+                SharedPreferences p = Ui.prefs(this);
+                p.edit().putBoolean(key, !p.getBoolean(key, true)).apply();
+                updateSettingButtons();
+            });
+        }
+        hudSizeBtn = new Button(this);
+        hudSizeBtn.setOnClickListener(v -> {
+            SharedPreferences p = Ui.prefs(this);
+            String cur = p.getString(PREF_HUD_SIZE, "m");
+            p.edit().putString(PREF_HUD_SIZE, "s".equals(cur) ? "m" : "m".equals(cur) ? "l" : "s").apply();
+            updateSettingButtons();
+        });
+        hudBgBtn = new Button(this);
+        hudBgBtn.setOnClickListener(v -> {
+            SharedPreferences p = Ui.prefs(this);
+            p.edit().putBoolean(PREF_HUD_BG, !p.getBoolean(PREF_HUD_BG, true)).apply();
+            updateSettingButtons();
+        });
+        langBtn = new Button(this);
+        langBtn.setOnClickListener(v -> {
+            SharedPreferences p = Ui.prefs(this);
+            String cur = p.getString(Ui.PREF_LANG, "system");
+            String next = "system".equals(cur) ? "ar" : "ar".equals(cur) ? "en" : "en".equals(cur) ? "de" : "system";
+            restyle(p.edit().putString(Ui.PREF_LANG, next));
+        });
+        for (int i = 0; i < accentBtns.length; i++) {
+            final int color = i;
+            accentBtns[i] = new Button(this);
+            accentBtns[i].setOnClickListener(v -> {
+                if (color != Ui.accentIndex(this))
+                    restyle(Ui.prefs(this).edit().putInt(Ui.PREF_ACCENT, color));
+            });
+        }
+        fgDllBtn = new Button(this);
+        fgDllBtn.setOnClickListener(v -> {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            startActivityForResult(i, PICK_LOSSLESS);
+        });
+        fgModeBtn = new Button(this);
+        fgModeBtn.setOnClickListener(v -> {
+            if (!FrameGen.dll(this).isFile()) { status.setText(R.string.fg_need_dll); return; }
+            SharedPreferences p = Ui.prefs(this);
+            int cur = p.getInt(FrameGen.PREF_MULT, 0);
+            p.edit().putInt(FrameGen.PREF_MULT, cur == 0 ? 2 : cur == 2 ? 3 : 0).apply();
+            updateSettingButtons();
+        });
+        fgPerfBtn = new Button(this);
+        fgPerfBtn.setOnClickListener(v -> {
+            SharedPreferences p = Ui.prefs(this);
+            p.edit().putBoolean(FrameGen.PREF_PERF, !p.getBoolean(FrameGen.PREF_PERF, true)).apply();
+            updateSettingButtons();
+        });
+        fgFlowBtn = new Button(this);
+        fgFlowBtn.setOnClickListener(v -> {
+            SharedPreferences p = Ui.prefs(this);
+            int cur = p.getInt(FrameGen.PREF_FLOW, 50);
+            p.edit().putInt(FrameGen.PREF_FLOW, cur >= 100 ? 25 : cur + 25).apply();
+            updateSettingButtons();
+        });
+        fgStatusBtn = new Button(this);
+        fgStatusBtn.setOnClickListener(v -> updateSettingButtons());
         if (BuildConfig.LAZY_JIT) {
             clearJitBtn = new Button(this);
             clearJitBtn.setOnClickListener(v -> {
@@ -825,30 +1266,29 @@ public class Launcher extends Activity {
                 updateJitCacheButton();
                 status.setText(R.string.status_jit_cache_cleared);
             });
-            toolsRow.addView(clearJitBtn, wp);
             updateJitCacheButton();
         }
         copyLogBtn = new Button(this);
         copyLogBtn.setText(R.string.btn_copy_log);
         copyLogBtn.setOnClickListener(v -> copyRuntimeLog());
-        toolsRow.addView(copyLogBtn, wp);
         exportLogBtn = new Button(this);
         exportLogBtn.setText(R.string.btn_export_log);
         exportLogBtn.setOnClickListener(v -> exportRuntimeLog());
-        toolsRow.addView(exportLogBtn, wp);
-        col.addView(toolsRow);
+        modsNav = new Button(this);
+        modsNav.setText(R.string.btn_mods);
+        modsNav.setOnClickListener(v -> {
+            if (importer != null) return;
+            if (!GameImporter.installed(gameDir(this))) { status.setText(R.string.status_no_data); return; }
+            startActivity(new Intent(this, ModsActivity.class));
+        });
 
-        helpView = new TextView(this);
-        helpView.setTextColor(Color.rgb(164, 156, 154));
-        helpView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        helpView.setPadding(0, dp(14), 0, 0);
-        col.addView(helpView);
-
-        ScrollView sv = new ScrollView(this);
-        sv.setFillViewport(true);
-        sv.setBackgroundColor(Color.rgb(18, 14, 16));
-        sv.addView(col);
-        setContentView(sv);
+        helpView = Ui.text(this, 13, Ui.MUTED);
+        if (b != null) tab = b.getInt(STATE_TAB, TAB_GAMES);
+        buildScreens();
+        int open = b == null ? -1 : b.getInt(STATE_SECTION, -1);
+        if (open >= 0 && open < sections.size()) { openSection = sections.get(open); showSettings(); }
+        updateJitCacheButton();
+        updateSettingButtons();
         refresh();
         if (getIntent().getBooleanExtra("autostart", false) && GameImporter.installed(gameDir(this))) {
             startGame();
@@ -881,12 +1321,15 @@ public class Launcher extends Activity {
         File pack = ok ? null : GameImporter.findPack(packSearch);
         if (pack != null && importer == null) { unpack(pack, pack::delete); return; }
         play.setEnabled(ok);
+        play.setAlpha(ok ? 1f : 0.45f);
+        heroState.setText(ok ? R.string.hero_ready : R.string.hero_missing);
         if (ok) {
             String src;
             if (isSdCard(this, found)) src = getString(R.string.status_source_sdcard);
             else if (obb != null && found.getAbsolutePath().startsWith(obb.getAbsolutePath())) src = getString(R.string.status_source_hub);
             else src = getString(R.string.status_source_internal);
-            status.setText(getString(R.string.status_data_found, src, found.getAbsolutePath()));
+            /* Isolate the Latin path so it does not scramble right-to-left sentences. */
+            status.setText(getString(R.string.status_data_found, src, "\u2066" + found.getAbsolutePath() + "\u2069"));
         } else {
             status.setText(R.string.status_no_data);
         }
@@ -935,7 +1378,7 @@ public class Launcher extends Activity {
     }
 
     private void startGame() {
-        SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
+        SharedPreferences p = Ui.prefs(this);
         Intent i = new Intent(this, Re2Activity.class);
         i.putExtra("game_dir", gameDir(this).getAbsolutePath());
         i.putExtra("user_dir", userDir(this).getAbsolutePath());
@@ -947,6 +1390,8 @@ public class Launcher extends Activity {
         i.putExtra("fps_hud", p.getBoolean(PREF_FPS_HUD, false));
         i.putExtra("adreno_turbo", p.getBoolean(PREF_ADRENO_TURBO, false));
         i.putExtra("perf_log", p.getBoolean(PREF_PERF_LOG, true));
+        i.putExtra("tso_mode", p.getInt(PREF_TSO, 3));
+        i.putExtra("pause_stall", p.getBoolean(PREF_PAUSE, false));
         i.putExtra("cpu_cores", p.getString(PREF_CPU_CORES, "auto"));
         i.putExtra("shader_threads", p.getString(PREF_SHADER_THREADS, "2"));
         i.putExtra("aspect_mode", p.getString(PREF_ASPECT, "full"));
@@ -1012,12 +1457,25 @@ public class Launcher extends Activity {
             }, "log-export").start();
             return;
         }
+        if (req == PICK_LOSSLESS && res == RESULT_OK && data != null && data.getData() != null) {
+            Uri uri = data.getData();
+            new Thread(() -> {
+                String msg;
+                try (java.io.InputStream in = getContentResolver().openInputStream(uri)) {
+                    msg = getString(FrameGen.importDll(this, in) ? R.string.fg_dll_ready : R.string.fg_dll_bad);
+                } catch (Exception e) {
+                    msg = getString(R.string.mods_failed, String.valueOf(e.getMessage()));
+                }
+                final String shown = msg;
+                ui.post(() -> { status.setText(shown); updateSettingButtons(); });
+            }).start();
+        }
         if (req == PICK_DRIVER && res == RESULT_OK && data != null && data.getData() != null) {
             Uri uri = data.getData();
             new Thread(() -> {
                 try {
                     VulkanDriverManager.CustomDriver drv = VulkanDriverManager.importUri(this, uri);
-                    getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                    Ui.prefs(this).edit()
                             .putString(VulkanDriverManager.PREF_DRIVER_MODE, "custom:" + drv.id).apply();
                     ui.post(() -> {
                         updateSettingButtons();

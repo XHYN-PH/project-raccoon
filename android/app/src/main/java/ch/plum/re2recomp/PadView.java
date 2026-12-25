@@ -1,12 +1,19 @@
 package ch.plum.re2recomp;
 
+import android.app.ActivityManager;
+import android.app.AlertDialog;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.RectF;
+import android.os.BatteryManager;
 import android.os.Build;
+import android.os.SystemClock;
 import android.util.SparseArray;
 import android.view.InputDevice;
 import android.view.MotionEvent;
@@ -25,8 +32,10 @@ public class PadView extends View {
     static final int A = 0x1000, B = 0x2000, X = 0x4000, Y = 0x8000;
     static final int LT = 1 << 16, RT = 1 << 17;
 
-    private static final String PREF_LAYOUT = "touch_layout_v1";
-    private static final String PREF_FPS_OVERLAY = "fps_overlay";
+    private static final String PREF_LAYOUT = Launcher.PREF_TOUCH_LAYOUT;
+    private boolean xbox, hudBackground = true;
+    private final boolean[] hudItems = new boolean[Launcher.HUD_ITEMS.length];
+    private float hudScale = 1f;
     private static final float[] OPACITIES = { 0.30f, 0.55f, 0.75f, 1.0f };
     private static final float[] SCALES = { 0.80f, 1.00f, 1.15f, 1.30f };
     private static final float[] SENS_STEPS = { 0.50f, 0.75f, 1.00f, 1.50f, 2.00f };
@@ -56,10 +65,10 @@ public class PadView extends View {
     private final Btn[] btns = {
         new Btn("a", "A", A, true), new Btn("b", "B", B, true),
         new Btn("x", "X", X, true), new Btn("y", "Y", Y, true),
-        new Btn("lb", "LB", LB, false), new Btn("rb", "RB", RB, false),
-        new Btn("lt", "LT", LT, false), new Btn("rt", "RT", RT, false),
-        new Btn("map", "Map", BACK, false), new Btn("start", "Start", START, false),
-        new Btn("ls", "LS", LS, true), new Btn("rs", "RS", RS, true),
+        new Btn("lb", "L1", LB, false), new Btn("rb", "R1", RB, false),
+        new Btn("lt", "L2", LT, false), new Btn("rt", "R2", RT, false),
+        new Btn("map", "SHARE", BACK, false), new Btn("start", "OPTIONS", START, false),
+        new Btn("ls", "L3", LS, true), new Btn("rs", "R3", RS, true),
         new Btn("du", "↑", DPAD_UP, false), new Btn("dd", "↓", DPAD_DOWN, false),
         new Btn("dl", "←", DPAD_LEFT, false), new Btn("dr", "→", DPAD_RIGHT, false),
     };
@@ -69,7 +78,7 @@ public class PadView extends View {
     private final RectF editDoneBtn = new RectF();
     private final RectF drawerRect = new RectF();
     private final RectF drawerClose = new RectF();
-    private final RectF[] drawerRows = new RectF[7];
+    private final RectF[] drawerRows = new RectF[9];
 
     private final SharedPreferences prefs;
     private boolean shown;
@@ -100,12 +109,18 @@ public class PadView extends View {
 
     private final Runnable fpsTicker = new Runnable() {
         @Override public void run() {
-            if (showFpsOverlay || drawerOpen) {
-                invalidate();
-                postDelayed(this, 500);
-            }
+            if (!showFpsOverlay) return;
+            sampleStats();
+            invalidate();
+            postDelayed(this, 1000);
         }
     };
+
+    private final Paint symbol = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Path arrow = new Path();
+    private long lastCpu, lastSample;
+    private int cpuPercent, batteryPercent;
+    private float ramUsedGb, batteryTemp;
 
     void setGameSurface(View v) { this.gameSurface = v; }
     static final float LOOK_GAIN = 1.0f;
@@ -154,6 +169,151 @@ public class PadView extends View {
         }
     }
 
+    private static float clamp(float v, float lo, float hi) {
+        return Math.max(lo, Math.min(hi, v));
+    }
+
+    private void drawStick(Canvas cv, float cx, float cy, float r, float x, float y) {
+        fill.setColor(Color.argb(alpha(70), 0, 0, 0));
+        cv.drawCircle(cx, cy, r, fill);
+        cv.drawCircle(cx, cy, r, stroke);
+        float kx = cx + x * r * 0.6f, ky = cy - y * r * 0.6f;
+        fill.setColor(Color.argb(alpha(215), 12, 12, 15));
+        cv.drawCircle(kx, ky, r * 0.46f, fill);
+        cv.drawCircle(kx, ky, r * 0.46f, stroke);
+        fill.setColor(Color.argb(alpha(120), 80, 80, 90));
+        cv.drawCircle(kx, ky, r * 0.30f, fill);
+    }
+
+    /** 0 cross, 1 circle, 2 square, 3 triangle (XInput A, B, X, Y). */
+    private void drawFaceSymbol(Canvas cv, int i, RectF r) {
+        float cx = r.centerX(), cy = r.centerY(), s = r.width() * 0.22f;
+        symbol.setStrokeWidth(r.width() * 0.055f);
+        int a = alpha(255);
+        if (xbox) {
+            /* Same order as the XInput buttons: A, B, X, Y. */
+            float size = text.getTextSize();
+            int color = text.getColor();
+            text.setTextSize(r.width() * 0.45f);
+            text.setColor(i == 0 ? Color.argb(a, 90, 200, 90) : i == 1 ? Color.argb(a, 240, 95, 95)
+                    : i == 2 ? Color.argb(a, 90, 160, 245) : Color.argb(a, 240, 200, 60));
+            cv.drawText(i == 0 ? "A" : i == 1 ? "B" : i == 2 ? "X" : "Y", cx, cy + text.getTextSize() / 3f, text);
+            text.setTextSize(size);
+            text.setColor(color);
+            return;
+        }
+        symbol.setColor(i == 0 ? Color.argb(a, 130, 170, 240) : i == 1 ? Color.argb(a, 240, 95, 105)
+                : i == 2 ? Color.argb(a, 230, 145, 210) : Color.argb(a, 70, 205, 170));
+        if (i == 0) {
+            cv.drawLine(cx - s, cy - s, cx + s, cy + s, symbol);
+            cv.drawLine(cx - s, cy + s, cx + s, cy - s, symbol);
+        } else if (i == 1) {
+            cv.drawCircle(cx, cy, s * 1.15f, symbol);
+        } else if (i == 2) {
+            cv.drawRect(cx - s, cy - s, cx + s, cy + s, symbol);
+        } else {
+            float t = s * 1.25f;
+            cv.drawLine(cx, cy - t, cx + t, cy + t * 0.7f, symbol);
+            cv.drawLine(cx + t, cy + t * 0.7f, cx - t, cy + t * 0.7f, symbol);
+            cv.drawLine(cx - t, cy + t * 0.7f, cx, cy - t, symbol);
+        }
+    }
+
+    private static String xboxLabel(String ps) {
+        switch (ps) {
+            case "L1": return "LB";
+            case "R1": return "RB";
+            case "L2": return "LT";
+            case "R2": return "RT";
+            case "SHARE": return "VIEW";
+            case "OPTIONS": return "MENU";
+            case "L3": return "LS";
+            case "R3": return "RS";
+            default: return ps;
+        }
+    }
+
+    /** 0 up, 1 down, 2 left, 3 right. */
+    private void drawArrow(Canvas cv, int dir, RectF r) {
+        float cx = r.centerX(), cy = r.centerY(), s = r.width() * 0.18f;
+        float dx = dir == 2 ? -1f : dir == 3 ? 1f : 0f, dy = dir == 0 ? -1f : dir == 1 ? 1f : 0f;
+        arrow.reset();
+        arrow.moveTo(cx + dx * s, cy + dy * s);
+        arrow.lineTo(cx - dx * s - dy * s, cy - dy * s - dx * s);
+        arrow.lineTo(cx - dx * s + dy * s, cy - dy * s + dx * s);
+        arrow.close();
+        cv.drawPath(arrow, text);
+    }
+
+    /** Samples the numbers shown by the performance monitor; called once a second. */
+    private void sampleStats() {
+        Context c = getContext();
+        long cpu = android.os.Process.getElapsedCpuTime(), now = SystemClock.elapsedRealtime();
+        if (lastSample > 0 && now > lastSample) {
+            int cores = Math.max(1, Runtime.getRuntime().availableProcessors());
+            cpuPercent = Math.round(100f * (cpu - lastCpu) / ((now - lastSample) * cores));
+        }
+        lastCpu = cpu;
+        lastSample = now;
+
+        ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+        ((ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE)).getMemoryInfo(mi);
+        ramUsedGb = (mi.totalMem - mi.availMem) / 1073741824f;
+
+        Intent bat = c.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        if (bat != null) {
+            int level = bat.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+            int scale = bat.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
+            batteryPercent = level < 0 || scale <= 0 ? -1 : level * 100 / scale;
+            batteryTemp = bat.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) / 10f;
+        }
+    }
+
+    private void drawHud(Canvas cv) {
+        int fps10 = 0;
+        try { fps10 = Re2Activity.nativeGetFpsTenths(); } catch (Throwable ignored) { }
+        String[] parts = {
+                String.format(Locale.US, "FPS %.0f", fps10 / 10.0f),
+                String.format(Locale.US, "CPU %d%%", cpuPercent),
+                String.format(Locale.US, "RAM %.1f GB", ramUsedGb),
+                String.format(Locale.US, "BATT %d%%", batteryPercent),
+                String.format(Locale.US, "%.1f\u00b0C", batteryTemp)};
+        StringBuilder shownParts = new StringBuilder();
+        for (int i = 0; i < parts.length; i++) {
+            if (!hudItems[i]) continue;
+            if (shownParts.length() > 0) shownParts.append("  |  ");
+            shownParts.append(parts[i]);
+        }
+        if (shownParts.length() == 0) return;
+        String label = shownParts.toString();
+        float u = Math.min(viewW, viewH) / 12f;
+        smallText.setTextSize(u * 0.27f * hudScale);
+        float half = smallText.measureText(label) / 2f + u * 0.3f;
+        if (hudBackground) {
+            fill.setColor(Color.argb(150, 0, 0, 0));
+            cv.drawRect(viewW / 2f - half, 0, viewW / 2f + half, u * 0.4f * hudScale, fill);
+        }
+        smallText.setColor(Color.argb(240, 245, 242, 238));
+        cv.drawText(label, viewW / 2f, u * 0.29f * hudScale, smallText);
+        smallText.setTextSize(u * 0.35f);
+    }
+
+    private void restartTicker() {
+        removeCallbacks(fpsTicker);
+        lastSample = 0;
+        if (showFpsOverlay) post(fpsTicker);
+    }
+
+    /** Leaving ends the game process, so ask first: unsaved progress is lost. */
+    private void confirmExit(final boolean openMods) {
+        new AlertDialog.Builder(getContext())
+                .setMessage(R.string.pad_exit_confirm)
+                .setNegativeButton(R.string.btn_cancel, null)
+                .setPositiveButton(openMods ? R.string.pad_mods : R.string.pad_exit, (d, w) ->
+                        ((Re2Activity) getContext()).exitToLauncher(openMods))
+                .show();
+    }
+
     public PadView(Context c, String touchMode) {
         super(c);
         /* Keep PadView non-focusable so SDLSurface always retains Android focus for external gamepads & keyboards. */
@@ -170,9 +330,16 @@ public class PadView extends View {
         touchScale = prefs.getFloat(Launcher.PREF_TOUCH_SCALE, 1.0f);
         mouseSens = prefs.getFloat(Launcher.PREF_MOUSE_SENS, 1.0f);
         rumbleMode = prefs.getInt(Launcher.PREF_RUMBLE, 3);
-        showFpsOverlay = prefs.getBoolean(PREF_FPS_OVERLAY, prefs.getBoolean(Launcher.PREF_FPS_HUD, false));
+        showFpsOverlay = prefs.getBoolean(Launcher.PREF_FPS_HUD, false);
+        xbox = "xbox".equals(prefs.getString(Launcher.PREF_PAD_STYLE, "ps"));
+        hudBackground = prefs.getBoolean(Launcher.PREF_HUD_BG, true);
+        for (int i = 0; i < hudItems.length; i++) hudItems[i] = prefs.getBoolean(Launcher.HUD_ITEMS[i], true);
+        String hudSize = prefs.getString(Launcher.PREF_HUD_SIZE, "m");
+        hudScale = "s".equals(hudSize) ? 0.8f : "l".equals(hudSize) ? 1.35f : 1f;
         loadLayout();
 
+        symbol.setStyle(Paint.Style.STROKE);
+        symbol.setStrokeCap(Paint.Cap.ROUND);
         stroke.setStyle(Paint.Style.STROKE);
         stroke.setStrokeWidth(3f);
         stroke.setColor(Color.argb(170, 255, 255, 255));
@@ -183,7 +350,7 @@ public class PadView extends View {
         leftText.setColor(Color.argb(240, 244, 240, 236));
         leftText.setTextAlign(Paint.Align.LEFT);
 
-        if (showFpsOverlay) postDelayed(fpsTicker, 500);
+        restartTicker();
     }
 
     private void loadLayout() {
@@ -250,41 +417,37 @@ public class PadView extends View {
         float u = Math.min(w, h) / 12f;
         float sc = touchScale;
 
-        /* Left analog stick */
-        stickR = u * 1.55f * sc;
-        stickCx = Math.max(stickR + 8f, Math.min(w - stickR - 8f, u * 2.3f + lStickOffX * w));
-        stickCy = Math.max(stickR + 8f, Math.min(h - stickR - 8f, h - u * 2.5f + lStickOffY * h));
+        /* PlayStation-style default placement, mirrored around the screen edges. */
+        stickR = u * 1.24f * sc;
+        stickCx = clamp(u * 4.5f + lStickOffX * w, stickR + 8f, w - stickR - 8f);
+        stickCy = clamp(h - u * 5.2f + lStickOffY * h, stickR + 8f, h - stickR - 8f);
+        rStickR = u * 1.24f * sc;
+        rStickCx = clamp(w - u * 7.65f + rStickOffX * w, rStickR + 8f, w - rStickR - 8f);
+        rStickCy = clamp(h - u * 3.0f + rStickOffY * h, rStickR + 8f, h - rStickR - 8f);
 
-        /* Right analog stick */
-        rStickR = u * 1.45f * sc;
-        rStickCx = Math.max(rStickR + 8f, Math.min(w - rStickR - 8f, w - u * 5.9f + rStickOffX * w));
-        rStickCy = Math.max(rStickR + 8f, Math.min(h - rStickR - 8f, h - u * 2.35f + rStickOffY * h));
+        /* Face buttons: cross, circle, square, triangle */
+        float cx = w - u * 4.5f, cy = h - u * 5.2f, b = u * 0.74f * sc, d = u * 1.35f * sc;
+        btns[0].r.set(cx - b, cy + d - b, cx + b, cy + d + b);
+        btns[1].r.set(cx + d - b, cy - b, cx + d + b, cy + b);
+        btns[2].r.set(cx - d - b, cy - b, cx - d + b, cy + b);
+        btns[3].r.set(cx - b, cy - d - b, cx + b, cy - d + b);
 
-        /* Face buttons (A/B/X/Y) */
-        float cx = w - u * 2.4f, cy = h - u * 4.1f, b = u * 0.68f * sc, d = u * 1.15f * sc;
-        btns[0].r.set(cx - b, cy + d - b, cx + b, cy + d + b);   // A bottom
-        btns[1].r.set(cx + d - b, cy - b, cx + d + b, cy + b);   // B right
-        btns[2].r.set(cx - d - b, cy - b, cx - d + b, cy + b);   // X left
-        btns[3].r.set(cx - b, cy - d - b, cx + b, cy - d + b);   // Y top
+        float sw = u * 1.76f * Math.min(sc, 1.15f), sh = u * 0.92f * Math.min(sc, 1.15f), ty = u * 0.9f;
+        btns[6].r.set(u * 2.5f, ty, u * 2.5f + sw, ty + sh);             // L2
+        btns[4].r.set(u * 4.75f, ty, u * 4.75f + sw, ty + sh);           // L1
+        btns[5].r.set(w - u * 4.75f - sw, ty, w - u * 4.75f, ty + sh);   // R1
+        btns[7].r.set(w - u * 2.5f - sw, ty, w - u * 2.5f, ty + sh);     // R2
 
-        float sw = u * 2.1f * sc, sh = u * 0.9f * sc;
-        btns[4].r.set(u * 0.5f, h - u * 7.5f, u * 0.5f + sw, h - u * 7.5f + sh);         // LB
-        btns[6].r.set(u * 0.5f, h - u * 8.7f, u * 0.5f + sw, h - u * 8.7f + sh);         // LT
-        btns[5].r.set(w - u * 0.5f - sw, h - u * 7.5f, w - u * 0.5f, h - u * 7.5f + sh); // RB
-        btns[7].r.set(w - u * 0.5f - sw, h - u * 8.7f, w - u * 0.5f, h - u * 8.7f + sh); // RT
-
-        float mw = u * 2.15f * Math.min(sc, 1.15f), mh = u * 0.8f * Math.min(sc, 1.15f);
-        btns[8].r.set(w / 2f - u * 0.35f - mw, u * 0.4f, w / 2f - u * 0.35f, u * 0.4f + mh);  // Map
-        btns[9].r.set(w / 2f + u * 0.35f, u * 0.4f, w / 2f + u * 0.35f + mw, u * 0.4f + mh);  // Start
+        float mw = u * 0.85f, mh = u * 0.42f, my = u * 1.35f;
+        btns[8].r.set(u * 8.1f - mw, my - mh, u * 8.1f + mw, my + mh);         // Share
+        btns[9].r.set(w - u * 8.1f - mw, my - mh, w - u * 8.1f + mw, my + mh); // Options
 
         float sb = u * 0.50f * sc;
-        float baseLsX = u * 2.3f + u * 1.55f * 1.25f, baseLsY = h - u * 2.5f + u * 1.55f * 0.85f;
-        float baseRsX = w - u * 5.9f - u * 1.45f * 1.25f, baseRsY = h - u * 2.35f + u * 1.45f * 0.85f;
-        btns[10].r.set(baseLsX - sb, baseLsY - sb, baseLsX + sb, baseLsY + sb); // LS
-        btns[11].r.set(baseRsX - sb, baseRsY - sb, baseRsX + sb, baseRsY + sb); // RS
+        btns[10].r.set(u * 2f - sb, h - u * 2f - sb, u * 2f + sb, h - u * 2f + sb);         // L3
+        btns[11].r.set(w - u * 2f - sb, h - u * 2f - sb, w - u * 2f + sb, h - u * 2f + sb); // R3
 
         /* D-Pad */
-        float dcx = u * 2.3f + u * 3.1f, dcy = h - u * 4.7f, db = u * 0.46f * sc, dd = u * 1.02f * sc;
+        float dcx = u * 7.65f, dcy = h - u * 3.0f, db = u * 0.55f * sc, dd = u * 1.2f * sc;
         btns[12].r.set(dcx - db, dcy - dd - db, dcx + db, dcy - dd + db); // Up
         btns[13].r.set(dcx - db, dcy + dd - db, dcx + db, dcy + dd + db); // Down
         btns[14].r.set(dcx - dd - db, dcy - db, dcx - dd + db, dcy + db); // Left
@@ -296,21 +459,21 @@ public class PadView extends View {
             }
         }
 
-        /* Top-right controls: [⚙] [Pad] */
-        toggle.set(w - u * 2.0f, u * 0.4f, w - u * 0.4f, u * 1.2f);
-        gearBtn.set(w - u * 3.15f, u * 0.4f, w - u * 2.2f, u * 1.2f);
-        editDoneBtn.set(w / 2f + u * 2.8f, u * 0.35f, w / 2f + u * 4.7f, u * 1.15f);
+        /* Bottom-center controls: [⚙] [Pad] */
+        gearBtn.set(w / 2f - u * 1.3f, h - u * 1.5f, w / 2f - u * 0.3f, h - u * 0.6f);
+        toggle.set(w / 2f + u * 0.3f, h - u * 1.5f, w / 2f + u * 1.9f, h - u * 0.6f);
+        editDoneBtn.set(w / 2f - u, u * 2.3f, w / 2f + u, u * 3.2f);
 
         /* Quick Settings Drawer panel (right side, translucent dark card) */
         float dw = Math.min(w * 0.44f, u * 8.2f);
-        float dh = Math.min(h - u * 1.6f, u * 9.8f);
+        float dh = h - u * 1.6f;
         float dl = w - dw - u * 0.4f;
-        float dt = u * 1.35f;
+        float dt = u * 0.8f;
         drawerRect.set(dl, dt, dl + dw, dt + dh);
         drawerClose.set(drawerRect.right - u * 1.1f, drawerRect.top + u * 0.2f,
                         drawerRect.right - u * 0.25f, drawerRect.top + u * 0.95f);
         float headerH = u * 1.15f;
-        float pad = u * 0.22f;
+        float pad = u * 0.16f;
         float rowH = (dh - headerH - pad * (drawerRows.length + 1)) / drawerRows.length;
         for (int i = 0; i < drawerRows.length; i++) {
             float ry0 = dt + headerH + pad + i * (rowH + pad);
@@ -340,27 +503,9 @@ public class PadView extends View {
     }
 
     @Override protected void onDraw(Canvas cv) {
-        /* Top-left live FPS + DXVK pill */
-        if (showFpsOverlay) {
-            int fps10 = 0;
-            String dxvk = "";
-            try {
-                fps10 = Re2Activity.nativeGetFpsTenths();
-                dxvk = Re2Activity.nativeGetDxvkName();
-            } catch (Throwable ignored) { }
-            String label = String.format(Locale.US, "%.1f FPS · DXVK %s", fps10 / 10.0f, dxvk != null ? dxvk : "?");
-            float tw = smallText.measureText(label);
-            float u = Math.min(viewW, viewH) / 12f;
-            RectF pill = new RectF(u * 0.4f, u * 0.38f, u * 0.95f + tw, u * 1.10f);
-            fill.setColor(Color.argb(145, 16, 14, 18));
-            stroke.setColor(Color.argb(140, 218, 56, 58));
-            cv.drawRoundRect(pill, 12, 12, fill);
-            cv.drawRoundRect(pill, 12, 12, stroke);
-            smallText.setColor(Color.argb(240, 245, 242, 238));
-            cv.drawText(label, pill.centerX(), pill.centerY() + smallText.getTextSize() / 3f, smallText);
-        }
+        if (showFpsOverlay) drawHud(cv);
 
-        /* Top-right buttons: [⚙] [Pad] */
+        /* [⚙] [Pad] */
         fill.setColor(drawerOpen ? Color.argb(190, 218, 56, 58) : Color.argb(105, 0, 0, 0));
         stroke.setColor(Color.argb(180, 255, 255, 255));
         cv.drawRoundRect(gearBtn, 12, 12, fill);
@@ -374,44 +519,38 @@ public class PadView extends View {
         cv.drawText(shown ? "Pad ✕" : "Pad", toggle.centerX(), toggle.centerY() + smallText.getTextSize() / 3f, smallText);
 
         if (shown || editMode) {
-            int sColor = editMode ? Color.argb(230, 255, 196, 64) : Color.argb(alpha(185), 255, 255, 255);
-            stroke.setColor(sColor);
-            text.setColor(Color.argb(alpha(235), 255, 255, 255));
-
-            /* Left Stick */
-            fill.setColor(Color.argb(alpha(64), 255, 255, 255));
-            cv.drawCircle(stickCx, stickCy, stickR, fill);
-            cv.drawCircle(stickCx, stickCy, stickR, stroke);
-            float lkx = stickCx + lx * stickR, lky = stickCy - ly * stickR;
-            fill.setColor(Color.argb(alpha(150), 255, 255, 255));
-            cv.drawCircle(lkx, lky, stickR * 0.4f, fill);
-            cv.drawText("L", lkx, lky + text.getTextSize() / 3f, text);
-
-            /* Right Stick */
-            fill.setColor(Color.argb(alpha(64), 255, 255, 255));
-            cv.drawCircle(rStickCx, rStickCy, rStickR, fill);
-            cv.drawCircle(rStickCx, rStickCy, rStickR, stroke);
-            float rkx = rStickCx + rx * rStickR, rky = rStickCy - ry * rStickR;
-            fill.setColor(Color.argb(alpha(150), 255, 255, 255));
-            cv.drawCircle(rkx, rky, rStickR * 0.4f, fill);
-            cv.drawText("R", rkx, rky + text.getTextSize() / 3f, text);
-
+            stroke.setColor(editMode ? Color.argb(230, 255, 196, 64) : Color.argb(alpha(150), 255, 255, 255));
+            text.setColor(Color.argb(alpha(245), 255, 255, 255));
+            drawStick(cv, stickCx, stickCy, stickR, lx, ly);
+            drawStick(cv, rStickCx, rStickCy, rStickR, rx, ry);
             for (int i = 0; i < btns.length; i++) {
                 Btn b = btns[i];
                 boolean down = !editMode && (held & b.bits) != 0;
                 boolean dragging = editMode && dragTarget == i;
                 fill.setColor(dragging ? Color.argb(190, 255, 165, 32)
-                        : down ? Color.argb(alpha(190), 218, 56, 58)
-                        : Color.argb(alpha(85), 0, 0, 0));
+                        : down ? Color.argb(alpha(200), 120, 120, 132)
+                        : Color.argb(alpha(165), 16, 16, 20));
                 if (b.round) { cv.drawOval(b.r, fill); cv.drawOval(b.r, stroke); }
-                else { cv.drawRoundRect(b.r, 14, 14, fill); cv.drawRoundRect(b.r, 14, 14, stroke); }
-                cv.drawText(b.label, b.r.centerX(), b.r.centerY() + text.getTextSize() / 3f, text);
+                else {
+                    float corner = b.r.height() * 0.22f;
+                    cv.drawRoundRect(b.r, corner, corner, fill);
+                    cv.drawRoundRect(b.r, corner, corner, stroke);
+                }
+                if (i < 4) drawFaceSymbol(cv, i, b.r);
+                else if (i >= 12) drawArrow(cv, i - 12, b.r);
+                else {
+                    /* SHARE and OPTIONS are long words on small pills. */
+                    float size = text.getTextSize();
+                    if (i == 8 || i == 9) text.setTextSize(size * 0.75f);
+                    cv.drawText(xbox ? xboxLabel(b.label) : b.label, b.r.centerX(), b.r.centerY() + text.getTextSize() / 3f, text);
+                    text.setTextSize(size);
+                }
             }
         }
 
         if (editMode) {
             float u = Math.min(viewW, viewH) / 12f;
-            RectF banner = new RectF(viewW / 2f - u * 4.5f, u * 1.32f, viewW / 2f + u * 4.5f, u * 2.02f);
+            RectF banner = new RectF(viewW / 2f - u * 4.5f, u * 3.4f, viewW / 2f + u * 4.5f, u * 4.1f);
             fill.setColor(Color.argb(200, 28, 22, 14));
             stroke.setColor(Color.argb(235, 255, 196, 64));
             cv.drawRoundRect(banner, 14, 14, fill);
@@ -451,14 +590,17 @@ public class PadView extends View {
         smallText.setColor(Color.WHITE);
         cv.drawText("✕", drawerClose.centerX(), drawerClose.centerY() + smallText.getTextSize() / 3f, smallText);
 
+        Context c = getContext();
         String[] labels = {
-            "Edit Touch Layout:  " + (editMode ? "Editing..." : "Tap to Drag"),
-            "Reset Touch Layout",
-            String.format(Locale.US, "Touch Opacity:  %d%%", Math.round(touchOpacity * 100f)),
-            String.format(Locale.US, "Touch Scale:  %.2f×", touchScale),
-            String.format(Locale.US, "Mouse / Look Sens:  %.2f×", mouseSens),
-            "Rumble:  " + rumbleLabel(),
-            "FPS Overlay:  " + (showFpsOverlay ? "On" : "Off"),
+            c.getString(editMode ? R.string.pad_editing : R.string.pad_edit_layout),
+            c.getString(R.string.pad_reset_layout),
+            c.getString(R.string.pad_opacity, Math.round(touchOpacity * 100f)),
+            c.getString(R.string.pad_scale, String.format(Locale.US, "%.2f×", touchScale)),
+            c.getString(R.string.pad_sens, String.format(Locale.US, "%.2f×", mouseSens)),
+            c.getString(R.string.pad_rumble, rumbleLabel()),
+            c.getString(showFpsOverlay ? R.string.pad_monitor_on : R.string.pad_monitor_off),
+            c.getString(R.string.pad_mods),
+            c.getString(R.string.pad_exit),
         };
         for (int i = 0; i < drawerRows.length; i++) {
             RectF rr = drawerRows[i];
@@ -519,9 +661,16 @@ public class PadView extends View {
                 break;
             case 6: /* FPS Overlay */
                 showFpsOverlay = !showFpsOverlay;
-                prefs.edit().putBoolean(PREF_FPS_OVERLAY, showFpsOverlay).apply();
-                removeCallbacks(fpsTicker);
-                if (showFpsOverlay) postDelayed(fpsTicker, 250);
+                prefs.edit().putBoolean(Launcher.PREF_FPS_HUD, showFpsOverlay).apply();
+                restartTicker();
+                break;
+            case 7: /* Mods */
+                drawerOpen = false;
+                confirmExit(true);
+                break;
+            case 8: /* Back to the launcher */
+                drawerOpen = false;
+                confirmExit(false);
                 break;
             }
             invalidate();
@@ -635,8 +784,7 @@ public class PadView extends View {
             if (a == MotionEvent.ACTION_DOWN) {
                 if (gearBtn.contains(e.getX(), e.getY())) {
                     drawerOpen = !drawerOpen;
-                    if (drawerOpen) { removeCallbacks(fpsTicker); postDelayed(fpsTicker, 250); }
-                    invalidate();
+                                        invalidate();
                     return true;
                 }
                 if (drawerOpen) { handleDrawerTap(e.getX(), e.getY()); return true; }
@@ -736,8 +884,6 @@ public class PadView extends View {
             if (h == -5) {
                 drawerOpen = true;
                 release();
-                removeCallbacks(fpsTicker);
-                postDelayed(fpsTicker, 250);
                 invalidate();
                 return true;
             }

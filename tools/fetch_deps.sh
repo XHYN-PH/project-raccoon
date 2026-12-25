@@ -2,6 +2,7 @@
 # Fetch the pinned third-party sources used by the build into third_party/ (never committed):
 #   - dxvk-native (zlib, Direct3D 11 -> Vulkan) at tag native-1.9.2b
 #   - SDL 3.2.12 (zlib, Android window/input/gamepad/audio)
+#   - stb_vorbis (public domain / MIT, Ogg Vorbis decoding)
 #   - libadrenotools (BSD-2-Clause, custom Vulkan driver loader)
 #   - Mesa Turnip v26.0.0-R8 GMEM (MIT, Adreno 6xx/7xx Vulkan driver)
 set -e
@@ -24,11 +25,24 @@ if [ ! -d dxvk-gplall/.git ]; then
   git clone -q --depth 1 --branch GPLALL-master-2.6.9 https://github.com/Digger1955/dxvk-gplall.git dxvk-gplall
   echo "dxvk-gplall GPLALL-master-2.6.9"
 fi
+# DXVK 2.6 keeps its Direct3D, Vulkan and SPIR-V headers in submodules.
+if [ ! -f dxvk-gplall/include/native/directx/d3dcommon.h ] || [ ! -d dxvk-gplall/include/vulkan/include ] || [ ! -d dxvk-gplall/include/spirv/include ]; then
+  git -C dxvk-gplall submodule update -q --init --depth 1 include/native/directx include/vulkan include/spirv
+fi
 
 [ -d SDL3-3.2.12 ] || {
   get https://github.com/libsdl-org/SDL/releases/download/release-3.2.12/SDL3-3.2.12.tar.gz dl/SDL3-3.2.12.tar.gz
   tar xzf dl/SDL3-3.2.12.tar.gz
 }
+
+# stb_vorbis (public domain / MIT, included by runtime/src/vorbis.c)
+STB_COMMIT=21866938dc8288aec83f31bb02e655a0d3847cd7
+if [ ! -f stb/stb_vorbis.c ]; then
+  git init -q stb
+  git -C stb fetch -q --depth 1 https://github.com/nothings/stb.git "$STB_COMMIT"
+  git -C stb checkout -q FETCH_HEAD
+  echo "stb $STB_COMMIT"
+fi
 
 if [ ! -f libadrenotools/CMakeLists.txt ]; then
   echo "fetch libadrenotools"

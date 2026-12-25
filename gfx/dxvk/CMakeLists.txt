@@ -21,7 +21,8 @@ file(GLOB CORE "${S}/spirv/*.cpp" "${S}/vulkan/*.cpp" "${S}/dxvk/*.cpp" "${S}/dx
 list(FILTER CORE EXCLUDE REGEX "dxvk_open(vr|xr).cpp$")
 file(GLOB D3D11 "${S}/d3d11/*.cpp" "${S}/d3d10/*.cpp" "${S}/dxgi/*.cpp")
 list(FILTER D3D11 EXCLUDE REGEX "d3d11_gdi.cpp$|d3d10_main.cpp$|d3d10_reflection.cpp$|d3d10_state_block.cpp$")
-add_library(hp_dxvk_192 SHARED ${UTIL} ${CORE} ${D3D11} hp_wsi.cpp "${CMAKE_CURRENT_SOURCE_DIR}/../hp_d3d11.cpp")
+add_library(hp_dxvk_192 SHARED ${UTIL} ${CORE} ${D3D11} hp_wsi.cpp "${CMAKE_CURRENT_SOURCE_DIR}/../hp_d3d11.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../framegen/hp_fg.cpp")
 target_compile_features(hp_dxvk_192 PRIVATE cxx_std_17)
 target_compile_definitions(hp_dxvk_192 PRIVATE DXVK_NATIVE DXVK_PLATFORM_LINUX DXVK_WSI_HP NOMINMAX HP_DXVK_PLUGIN=1 HP_DXVK_VER_192=1)
 if(ANDROID)

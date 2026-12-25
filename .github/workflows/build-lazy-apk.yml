@@ -37,20 +37,38 @@ jobs:
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/boost
           df -h
 
+      # One permanent key lets a new APK install over the old one without erasing the game data.
+      # Without the secret, build.sh makes a throwaway key.
+      - name: Restore signing key
+        env:
+          SIGNING_KEY_BASE64: ${{ secrets.SIGNING_KEY_BASE64 }}
+        run: |
+          if [ -n "$SIGNING_KEY_BASE64" ]; then
+            printf '%s' "$SIGNING_KEY_BASE64" | base64 -d > own.keystore
+            {
+              echo "RE2_KEYSTORE=/w/own.keystore"
+              echo "RE2_KEYSTORE_PASSWORD=android"
+              echo "RE2_KEY_ALIAS=re2recomp"
+              echo "RE2_KEY_PASSWORD=android"
+            } >> "$GITHUB_ENV"
+            echo "Signing with the permanent key"
+          else
+            echo "::warning::SIGNING_KEY_BASE64 is not set; this APK gets a temporary signature"
+          fi
+
       - name: Build clean-room Lazy JIT APK
         run: |
           chmod +x build.sh tools/build.sh tools/build_android_so.sh tools/fetch_deps.sh
           ./build.sh --lazy
-          (cd out && sha256sum ProjectNemesis-Android-Lazy-*.apk > SHA256SUMS.txt)
           ls -lh out/*.apk out/SHA256SUMS.txt
           cat out/SHA256SUMS.txt
 
       - name: Upload Lazy JIT APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: project-nemesis-lazy-apk
+          name: project-raccoon-lazy-apk
           path: |
-            out/ProjectNemesis-Android-Lazy-*.apk
+            out/ProjectRaccoon-Android-Lazy-*.apk
             out/SHA256SUMS.txt
           retention-days: 30
 
@@ -64,7 +82,7 @@ jobs:
           else
             TAG="${{ github.event.inputs.release_tag || 'v0.1.0-lazy' }}"
           fi
-          APK=$(ls out/ProjectNemesis-Android-Lazy-*.apk | head -n 1)
+          APK=$(ls out/ProjectRaccoon-Android-Lazy-*.apk | head -n 1)
           NOTES="Clean-room **Lazy JIT Edition** (zero copyrighted game files, no PC build required). Install on ARM64 Android, import your legally owned **PC RE Engine (2019) (DirectX 11 non-RT branch)** folder or ZIP/ZIP64 pack (internal storage or removable SD card), and play — x86-64 code from \`re2.exe\` compiles on-device via Cranelift ARM64 JIT into a persistent cache."
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK" out/SHA256SUMS.txt --clobber

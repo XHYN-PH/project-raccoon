@@ -28,7 +28,8 @@ list(FILTER D3D11 EXCLUDE REGEX "d3d10_main\\.cpp$|d3d10_reflection\\.cpp$|d3d10
 add_library(hp_dxvk_269 SHARED
   ${UTIL} ${WSI} ${CORE} ${D3D11}
   "${CMAKE_CURRENT_LIST_DIR}/hp_wsi_269.cpp"
-  "${CMAKE_CURRENT_LIST_DIR}/../hp_d3d11.cpp")
+  "${CMAKE_CURRENT_LIST_DIR}/../hp_d3d11.cpp"
+  "${CMAKE_CURRENT_LIST_DIR}/../framegen/hp_fg.cpp")
 
 target_compile_features(hp_dxvk_269 PRIVATE cxx_std_17)
 target_compile_definitions(hp_dxvk_269 PRIVATE

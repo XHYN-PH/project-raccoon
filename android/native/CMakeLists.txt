@@ -23,6 +23,9 @@ if(EXISTS "${DXVK_269_SOURCE}/PREPARE_269_SHA256")
   add_subdirectory(${ROOT}/gfx/dxvk_269 dxvk_269)
 endif()
 
+# Optional frame generation engine, loaded at run time by the DXVK backends.
+add_subdirectory(${ROOT}/gfx/framegen framegen)
+
 set(ADRENO_DIR "")
 if(EXISTS ${ROOT}/third_party/libadrenotools/CMakeLists.txt)
   set(ADRENO_DIR ${ROOT}/third_party/libadrenotools)

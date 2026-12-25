@@ -7,7 +7,7 @@
 
 use crate::arena::{CodeTable, WxArena};
 use crate::cpu::SeNtFn64;
-use crate::lower::{arm_tso_mode, host_arm64_caps, patch_relocs, CompiledCode};
+use crate::lower::{arm_tso_mode, cache_tag, host_arm64_caps, patch_relocs, CompiledCode};
 use crate::memory::HELPER_COUNT;
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
@@ -269,7 +269,7 @@ impl DiskCache {
             "other"
         };
         let caps = host_arm64_caps();
-        let tso = arm_tso_mode();
+        let tso = cache_tag();
         // Remove stale older-version cache files so upgrades don't leave hundreds of MB behind.
         if let Ok(entries) = fs::read_dir(&dir) {
             let cur_prefix = format!("re2jit-v{CACHE_VERSION}-");

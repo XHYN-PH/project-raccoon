@@ -29,6 +29,10 @@ import java.io.InputStream;
  * Cranelift ARM64 JIT, WASAPI audio sink, libadrenotools Vulkan loader, and Direct3D 11 via DXVK Native.
  */
 public class Re2Activity extends SDLActivity {
+    @Override protected void attachBaseContext(android.content.Context base) {
+        super.attachBaseContext(Ui.localize(base));
+    }
+
     private PadView padView;
     private String touchMode = "auto";
     private static volatile Vibrator sVibrator;
@@ -144,6 +148,17 @@ public class Re2Activity extends SDLActivity {
     static native String nativeGetDxvkName();
 
     @Override protected void onCreate(Bundle b) {
+        // With frame generation on, the screen has to be faster than the output rate, or one late game frame
+        // shows as a visible hitch.
+        android.view.Display display = getWindowManager().getDefaultDisplay();
+        android.view.Display.Mode fgMode = null;
+        int fgMult = FrameGen.activeMult(this);
+        if (fgMult > 1) {
+            int cap = getIntent() != null && getIntent().hasExtra("fps_cap") ? getIntent().getIntExtra("fps_cap", 60)
+                    : getSharedPreferences(Launcher.PREFS, MODE_PRIVATE).getInt(Launcher.PREF_FPS, 60);
+            fgMode = FrameGen.fastMode(display, Math.max(1, cap) * fgMult);
+        }
+        FrameGen.export(this, fgMode != null ? fgMode.getRefreshRate() : display.getRefreshRate());
         super.onCreate(b);
         if (mSurface == null) return;
         initVibrator();
@@ -173,6 +188,8 @@ public class Re2Activity extends SDLActivity {
         boolean fpsHud = (in != null && in.hasExtra("fps_hud")) ? in.getBooleanExtra("fps_hud", false) : prefs.getBoolean(Launcher.PREF_FPS_HUD, false);
         boolean adrenoTurbo = (in != null && in.hasExtra("adreno_turbo")) ? in.getBooleanExtra("adreno_turbo", false) : prefs.getBoolean(Launcher.PREF_ADRENO_TURBO, false);
         boolean perfLog = (in != null && in.hasExtra("perf_log")) ? in.getBooleanExtra("perf_log", true) : prefs.getBoolean(Launcher.PREF_PERF_LOG, true);
+        int tsoMode = (in != null && in.hasExtra("tso_mode")) ? in.getIntExtra("tso_mode", 3) : prefs.getInt(Launcher.PREF_TSO, 3);
+        boolean pauseStall = (in != null && in.hasExtra("pause_stall")) ? in.getBooleanExtra("pause_stall", false) : prefs.getBoolean(Launcher.PREF_PAUSE, false);
         String cpuCores = (in != null && in.hasExtra("cpu_cores")) ? in.getStringExtra("cpu_cores") : prefs.getString(Launcher.PREF_CPU_CORES, "auto");
         String shaderThreads = (in != null && in.hasExtra("shader_threads")) ? in.getStringExtra("shader_threads") : prefs.getString(Launcher.PREF_SHADER_THREADS, "2");
         String aspectMode = (in != null && in.hasExtra("aspect_mode")) ? in.getStringExtra("aspect_mode") : prefs.getString(Launcher.PREF_ASPECT, "full");
@@ -191,6 +208,8 @@ public class Re2Activity extends SDLActivity {
         nativeSetenv("DXVK_HUD", fpsHud ? "fps" : "");
         nativeSetenv("RE2_ADRENO_TURBO", adrenoTurbo ? "1" : "0");
         nativeSetenv("W64_PROF", perfLog ? "1" : "0");
+        nativeSetenv("SE64_JIT_TSO", String.valueOf(tsoMode));
+        nativeSetenv("SE64_JIT_PAUSE", pauseStall ? "1" : "0");
         nativeSetenv("HP_STUTTER", perfLog ? "1" : "0");
         nativeSetenv("HP_GPU_PROF", gpuProf ? "1" : "0");
         nativeSetenv("HP_MAX_FRAME_LATENCY", String.valueOf(frameQueue));
@@ -231,8 +250,15 @@ public class Re2Activity extends SDLActivity {
                 }
             } catch (Throwable ignored) {}
         }
+        if (fgMode != null) {
+            prefHz = fgMode.getRefreshRate();
+            lp.preferredDisplayModeId = fgMode.getModeId();
+        }
         lp.preferredRefreshRate = prefHz;
         getWindow().setAttributes(lp);
+        if (fgMult > 1 && mLayout != null) {
+            mLayout.postDelayed(() -> FrameGen.noteScreen(this, display.getRefreshRate()), 10_000);
+        }
 
         /* Vulkan driver selection (Auto / Bundled Turnip / System / Custom .zip/.so) */
         File vkTmp = new File(getCacheDir(), "adrenotools");
@@ -366,10 +392,23 @@ public class Re2Activity extends SDLActivity {
         super.onPause();
     }
 
+    private boolean leaving;
+
+    /** Closes the game and brings the launcher (optionally its mod manager) back to the front. */
+    void exitToLauncher(boolean openMods) {
+        leaving = true;
+        startActivity(new android.content.Intent(this, Launcher.class)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra(Launcher.EXTRA_OPEN_MODS, openMods));
+    }
+
     @Override protected void onDestroy() {
         Vibrator v = sVibrator;
         if (v != null) { try { v.cancel(); } catch (Throwable ignored) { } }
         sVibrator = null;
+        /* SDL's teardown waits for the game thread, which never returns mid-game: end the process. */
+        if (leaving) Process.killProcess(Process.myPid());
         super.onDestroy();
         /* Clean native process teardown so relaunch never hits SDL single-window state */
         Process.killProcess(Process.myPid());
